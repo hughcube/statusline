@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
 	"github.com/hughcube/statusline/internal/billing"
 	"github.com/hughcube/statusline/internal/gitstats"
 	"github.com/hughcube/statusline/internal/mcpcfg"
+	"github.com/hughcube/statusline/internal/observe"
 	"github.com/hughcube/statusline/internal/pathx"
 	"github.com/hughcube/statusline/internal/render"
 	"github.com/hughcube/statusline/internal/title"
@@ -28,19 +30,31 @@ type BarResult struct {
 	Billing   billing.State
 }
 
+// BarOptions configures optional bar rendering and side-channel features.
+type BarOptions struct {
+	WidthOverride int
+	MCPEnabled    bool
+	ObserveAgy    bool
+}
+
 // Bar renders the two status lines without the MCP segment. widthOverride >
 // 20 forces a width (debug and tests only).
 func Bar(raw []byte, agentName string, widthOverride int) BarResult {
-	return BarWith(raw, agentName, widthOverride, false)
+	return BarWithOptions(raw, agentName, BarOptions{WidthOverride: widthOverride})
 }
 
 // BarWith renders the two status lines. mcpEnabled adds the "MCP×N" segment,
 // which has to be read from the CLI's own configuration files.
 func BarWith(raw []byte, agentName string, widthOverride int, mcpEnabled bool) BarResult {
+	return BarWithOptions(raw, agentName, BarOptions{WidthOverride: widthOverride, MCPEnabled: mcpEnabled})
+}
+
+// BarWithOptions renders the two status lines with explicit options.
+func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	p := agent.Parse(raw)
 	a := agent.Resolve(agentName, p)
 	f := a.Parse(p)
-	if mcpEnabled {
+	if opts.MCPEnabled {
 		// CountCached keeps this to a single small file read per frame; the
 		// count path alone was ~17ms of the host's 5s status-line budget.
 		f.MCPEnabled, _ = mcpcfg.CountCached(CacheDir(), a.Name(), f.Dir)
@@ -58,8 +72,8 @@ func BarWith(raw []byte, agentName string, widthOverride int, mcpEnabled bool) B
 	}
 
 	envWidth := ""
-	if widthOverride > 20 {
-		envWidth = strconv.Itoa(widthOverride)
+	if opts.WidthOverride > 20 {
+		envWidth = strconv.Itoa(opts.WidthOverride)
 	}
 	probeW, src := widthsource.Resolve(jsonWidth(p, a.Name()), envWidth)
 
@@ -69,6 +83,10 @@ func BarWith(raw []byte, agentName string, widthOverride int, mcpEnabled bool) B
 			cacheDir = CacheDir()
 		}
 		return cacheDir
+	}
+
+	if a.Name() == "antigravity" && observe.Enabled(opts.ObserveAgy) {
+		observe.RecordAntigravity(getCacheDir(), p, time.Now())
 	}
 
 	var git render.Git

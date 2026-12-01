@@ -83,7 +83,7 @@ func versionString() string {
 
 func usage() {
 	fmt.Fprint(os.Stderr, "statusline — agent status bar / terminal title\n\n"+
-		"  statusline bar   [--agent NAME] [--width N] [--debug]\n"+
+		"  statusline bar   [--agent NAME] [--width N] [--mcp] [--observe-agy] [--debug]\n"+
 		"  statusline title [--agent NAME] [--debug]\n"+
 		"  statusline --version\n\n"+
 		"agent: auto(default) | codebuddy | antigravity | claude | generic\n"+
@@ -95,13 +95,18 @@ func runBar(args []string) int {
 	name := fs.String("agent", "auto", "agent name or auto")
 	width := fs.Int("width", 0, "override the terminal width (debugging)")
 	mcp := fs.Bool("mcp", false, "show the number of enabled MCP servers")
+	observeAgy := fs.Bool("observe-agy", false, "write Antigravity quota observations to cache")
 	verbose := fs.Bool("debug", false, "dump the parsed payload to stderr")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	raw, _ := io.ReadAll(os.Stdin)
 	start := time.Now()
-	res := app.BarWith(raw, *name, *width, *mcp)
+	res := app.BarWithOptions(raw, *name, app.BarOptions{
+		WidthOverride: *width,
+		MCPEnabled:    *mcp,
+		ObserveAgy:    *observeAgy,
+	})
 	if *verbose {
 		dumpDebug(res.Agent, res.ProbeW, string(res.WidthFrom), res.Fields, res.Git, res.Billing)
 	}
