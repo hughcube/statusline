@@ -31,6 +31,14 @@ func seedCreditsCache(t *testing.T, total float64, expiry [][2]float64) {
 		t.Fatal("codebuddy 凭据未被发现（CODEBUDDY_AUTH_TOKEN 未生效）")
 	}
 	now := time.Now()
+	// 真实 worker 现在会把按天分组的排期一并写进缓存；帧只读它，不做时区换算。
+	days := make([]map[string]any, 0, len(expiry))
+	for _, p := range expiry {
+		days = append(days, map[string]any{
+			"date":   time.Unix(int64(p[0]), 0).In(time.Local).Format("2006-01-02"),
+			"amount": p[1],
+		})
+	}
 	raw, err := json.Marshal(map[string]any{
 		"version":      1,
 		"fetched_at":   now.Unix(),
@@ -47,7 +55,8 @@ func seedCreditsCache(t *testing.T, total float64, expiry [][2]float64) {
 					},
 				},
 			},
-			"expiry": expiry,
+			"expiry":      expiry,
+			"expiry_days": days,
 		},
 	})
 	if err != nil {
@@ -194,7 +203,7 @@ func TestCreditsSnapRefusesWhatTheBarCannotDraw(t *testing.T) {
 		}, false},
 	}
 	for _, tc := range cases {
-		got := creditsSnap(tc.st, now)
+		got := creditsSnap(tc.st)
 		if (got == nil) != tc.wantNil {
 			t.Errorf("%s: nil=%v, want nil=%v (%+v)", tc.name, got == nil, tc.wantNil, got)
 		}
@@ -204,7 +213,7 @@ func TestCreditsSnapRefusesWhatTheBarCannotDraw(t *testing.T) {
 	snap := creditsSnap(billing.State{
 		Provider: billing.ProviderCodeBuddy, FetchedAt: now, Amount: "3,660",
 		AmountValue: 3660, ExpiringValue: 75, Stale: true, Err: "http 500",
-	}, now)
+	})
 	if snap == nil || snap.Total != 3660 || !snap.Stale || snap.Error != "http 500" {
 		t.Fatalf("上次成功 + 本次失败时必须带 stale 发布: %+v", snap)
 	}

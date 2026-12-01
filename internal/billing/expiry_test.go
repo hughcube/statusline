@@ -73,6 +73,11 @@ func TestStateFromFillsMachineReadableCredits(t *testing.T) {
 	if len(days) != 2 || days[0].Day != "2026-12-02" || days[1].Amount != 100 {
 		t.Errorf("到期排期 = %+v", days)
 	}
+	// 帧里只读 st.Expiries（worker 预分组）；缓存里没有该字段时必须为空，
+	// 绝不能在帧里临时换算时区。
+	if st.Expiries != nil {
+		t.Errorf("缓存没有 expiry_days 时不应凭空生成排期: %+v", st.Expiries)
+	}
 	if st.Stale {
 		t.Error("刚刷新的缓存不应标记为陈旧")
 	}

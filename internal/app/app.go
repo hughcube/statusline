@@ -147,7 +147,7 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	if observeCB && haveSrc && budget.Allow() {
 		now := time.Now()
 		observe.RecordCodeBuddy(getCacheDir(), observe.CodeBuddyIdentity{UID: cred.UID, Account: cred.Account},
-			p, creditsSnap(bstate, now), now)
+			p, creditsSnap(bstate), now)
 	}
 
 	mark("observe", t)
@@ -210,7 +210,7 @@ func jsonWidth(p *agent.Payload, name string) int64 {
 //   - the cached payload did not parse (Amount empty) -> the bar draws nothing,
 //     so a "0 credits" file would be a lie no other frame ever showed;
 //   - a different provider -> not our schema.
-func creditsSnap(st billing.State, now time.Time) *observe.CreditsSnap {
+func creditsSnap(st billing.State) *observe.CreditsSnap {
 	if st.Provider != billing.ProviderCodeBuddy || st.FetchedAt.IsZero() || st.Amount == "" {
 		return nil
 	}
@@ -221,7 +221,9 @@ func creditsSnap(st billing.State, now time.Time) *observe.CreditsSnap {
 		Stale:       st.Stale,
 		Error:       st.Err,
 	}
-	for _, e := range billing.ExpiryDays(st.Schedule, now) {
+	// st.Expiries 是 worker 预先按本地日历日分好组的：帧里绝不做时区换算，
+	// Windows 上进程首次触碰 time.Local 要几十毫秒，那一帧就会超时消失。
+	for _, e := range st.Expiries {
 		snap.Expiries = append(snap.Expiries, observe.ExpiryDay{Date: e.Day, Amount: e.Amount})
 	}
 	return snap
