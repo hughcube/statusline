@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
@@ -27,6 +28,7 @@ import (
 	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/diag"
 	"github.com/hughcube/statusline/internal/gitstats"
+	"github.com/hughcube/statusline/internal/observe"
 )
 
 // version is injected at build time: -ldflags "-X main.version=1.2.3"
@@ -85,7 +87,7 @@ func versionString() string {
 
 func usage() {
 	fmt.Fprint(os.Stderr, "statusline — agent status bar / terminal title\n\n"+
-		"  statusline bar   [--agent NAME] [--width N] [--mcp] [--observe-agy] [--observe-cb] [--debug]\n"+
+		"  statusline bar   [--agent NAME] [--width N] [--mcp] [--observe[=cb,agy]] [--debug]\n"+
 		"  statusline title [--agent NAME] [--debug]\n"+
 		"  statusline --version\n\n"+
 		"agent: auto(default) | codebuddy | antigravity | claude | generic\n"+
@@ -97,19 +99,28 @@ func runBar(args []string) int {
 	name := fs.String("agent", "auto", "agent name or auto")
 	width := fs.Int("width", 0, "override the terminal width (debugging)")
 	mcp := fs.Bool("mcp", false, "show the number of enabled MCP servers")
-	observeAgy := fs.Bool("observe-agy", false, "write Antigravity quota observations to cache")
-	observeCB := fs.Bool("observe-cb", false, "write CodeBuddy credit observations to cache")
+	var observeSpec observeFlag
+	fs.Var(&observeSpec, "observe", "publish observation records: --observe (every supported agent) or --observe=cb,agy")
+	// Deprecated spellings: kept so an existing host command keeps working.
+	observeAgy := fs.Bool("observe-agy", false, "deprecated: same as --observe=agy")
+	observeCB := fs.Bool("observe-cb", false, "deprecated: same as --observe=cb")
 	verbose := fs.Bool("debug", false, "dump the parsed payload to stderr")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	raw, _ := io.ReadAll(os.Stdin)
 	start := time.Now()
+	spec := string(observeSpec)
+	if *observeAgy {
+		spec = observe.Merge(spec, "agy")
+	}
+	if *observeCB {
+		spec = observe.Merge(spec, "cb")
+	}
 	res := app.BarWithOptions(raw, *name, app.BarOptions{
 		WidthOverride: *width,
 		MCPEnabled:    *mcp,
-		ObserveAgy:    *observeAgy,
-		ObserveCB:     *observeCB,
+		Observe:       spec,
 	})
 	if *verbose {
 		dumpDebug(res.Agent, res.ProbeW, string(res.WidthFrom), res.Fields, res.Git, res.Billing)
@@ -183,3 +194,22 @@ func sessionOf(f *agent.Fields) string {
 	}
 	return f.Session
 }
+
+// observeFlag accepts both the bare form (--observe, meaning every supported
+// agent) and an explicit list (--observe=cb,agy). A plain string flag would
+// reject the bare form, which is the one people type.
+type observeFlag string
+
+func (o *observeFlag) String() string { return string(*o) }
+
+func (o *observeFlag) Set(v string) error {
+	if strings.TrimSpace(v) == "" {
+		*o = observeFlag("all")
+		return nil
+	}
+	*o = observeFlag(v)
+	return nil
+}
+
+// IsBoolFlag is what lets `--observe` stand alone on the command line.
+func (o *observeFlag) IsBoolFlag() bool { return true }
