@@ -212,6 +212,27 @@ consumer present an hours-old number as "just fetched".
 `credits.stale: true` marks the last good numbers after a failed refresh, so a
 consumer must fall back. A missing `stale` key means false.
 
+### Frame budget
+
+The host drops a frame that takes too long, so optional work is skippable:
+
+| Knob | Meaning |
+| :--- | :--- |
+| `STATUSLINE_BUDGET_MS` | wall-clock budget for one frame (default 400 ms, invalid values fall back) |
+| `stage` in a diag capture | per-stage milliseconds: `parse / mcp / git / billing / render / observe` |
+
+Past the budget the frame still renders, but MCP counting, observation writes and
+worker spawns are skipped; a denied spawn releases its lock so the next frame
+retries immediately. At most one detached worker starts per frame, and on Windows
+it runs below normal priority so a big `git status` cannot preempt the frame that
+started it. A missing line therefore names its own stage in the capture instead of
+costing another investigation.
+
+The observation write path also sweeps its directory once an hour: `*.tmp.*`
+older than an hour (a process killed between temp and rename) and records older
+than 30 days are removed. Consumers ignore records after days, so nothing in use
+is ever collected.
+
 ### Record schema (codebuddy)
 
 | Field | Type | Notes |
