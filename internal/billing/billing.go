@@ -107,18 +107,20 @@ type State struct {
 	// parse a display string back into a number. Balance-style providers leave
 	// them at zero / nil.
 	//
-	// Schedule is deliberately raw: grouping it per calendar day costs an
-	// allocation and a sort, and only the opt-in observation channel needs that
-	// shape. Callers that want it use ExpiryDays.
+	// Schedule is the raw list as the API reported it. Expiries is the same
+	// schedule already grouped per local calendar day by the refresh worker: the
+	// frame must never group it itself, because the first touch of time.Local in
+	// a process can cost tens of milliseconds and that frame loses the line.
 	AmountValue   float64
 	ExpiringValue float64
 	Schedule      [][2]float64
+	Expiries      []Expiry
 }
 
 // Expiry is one local calendar day on which credits lapse.
 type Expiry struct {
-	Day    string // YYYY-MM-DD, local time
-	Amount float64
+	Day    string  `json:"date"` // YYYY-MM-DD, local time
+	Amount float64 `json:"amount"`
 }
 
 // providerLabel maps the provider id to the short display name used by the
@@ -356,6 +358,7 @@ func stateFrom(e entry, src agent.BillingSource, now time.Time, ttl time.Duratio
 		st.AmountValue = c.Total
 		st.ExpiringValue = c.Expiring
 		st.Schedule = c.Schedule
+		st.Expiries = c.Days
 		st.Stale = age > staleAfter(ttl) || e.status == statusErr
 		return st
 	}
@@ -696,10 +699,12 @@ func parseBalance(raw []byte) (balance, bool) {
 type credits struct {
 	Total    float64
 	Expiring float64
-	// Schedule is the raw [unix_end, remaining] list the summary reported. It
-	// is kept so callers that need the shape (the observation channel) never
-	// have to read the cache envelope themselves.
+	// Schedule is the raw [unix_end, remaining] list the summary reported.
 	Schedule [][2]float64
+	// Days is the same schedule already grouped per local calendar day by the
+	// worker. The frame must never group it itself: that needs time.Local, and
+	// the first touch of the local zone in a process can cost >50ms.
+	Days []Expiry
 }
 
 // postJSON performs one POST with the billing gateway headers. The gateway
@@ -760,6 +765,11 @@ type creditsPackagesBody struct {
 type creditsEnvelope struct {
 	Summary json.RawMessage `json:"summary"`
 	Expiry  [][2]float64    `json:"expiry,omitempty"`
+	// ExpiryDays is the same schedule grouped per local calendar day, computed
+	// here in the worker because resolving the local zone on Windows costs tens
+	// of milliseconds the first time a process touches it — and a status-line
+	// frame that pays that loses the line.
+	ExpiryDays []Expiry `json:"expiry_days,omitempty"`
 }
 
 // fetchCodeBuddy performs the two queries the segment needs. The package detail
@@ -792,6 +802,7 @@ func fetchCodeBuddy(ctx context.Context, base, token string) (json.RawMessage, e
 		})
 		if pkgRaw, err := postJSON(ctx, base+creditsPackagesEndpoint, token, body); err == nil {
 			out.Expiry = expiryPoints(pkgRaw)
+			out.ExpiryDays = ExpiryDays(out.Expiry, time.Now())
 		}
 	}
 	return json.Marshal(out)
@@ -810,7 +821,7 @@ func parseCredits(raw json.RawMessage, now time.Time) (credits, bool) {
 		return credits{}, false
 	}
 
-	out := credits{Total: toFloat(sum.Data.TotalCredits), Schedule: env.Expiry}
+	out := credits{Total: toFloat(sum.Data.TotalCredits), Schedule: env.Expiry, Days: env.ExpiryDays}
 	if out.Total == 0 {
 		for _, p := range sum.Data.Packages {
 			out.Total += toFloat(p.CycleRemainCapacity)
