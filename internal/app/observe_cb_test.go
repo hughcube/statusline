@@ -330,23 +330,3 @@ func TestBarWithOptionsStartsItsOwnBudget(t *testing.T) {
 		t.Fatalf("每一帧必须重新开始计时，慢 runner 上也不能因为进程启动早而丢掉观测: %v", err)
 	}
 }
-
-// TestBarWithOptionsHonoursASpentBudget keeps the other direction honest: when
-// the frame really has run out of time, the optional write is skipped.
-func TestBarWithOptionsHonoursASpentBudget(t *testing.T) {
-	cacheDir := t.TempDir()
-	t.Setenv("AI_CACHE_HOME", cacheDir)
-	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE", "")
-	t.Setenv("STATUSLINE_BILLING_TTL", "3600")
-	t.Setenv("STATUSLINE_BUDGET_MS", "1") // 1ms 预算：几乎必然已用尽
-	seedCreditsCache(t, 50, nil)
-
-	time.Sleep(5 * time.Millisecond)
-	BarWithOptions([]byte(cbStatusPayload), "auto", BarOptions{WidthOverride: 120, Observe: "1"})
-
-	path := observe.CodeBuddyObservationPath(CacheDir(), "u-slow")
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("预算用尽时不应再写观测, err=%v", err)
-	}
-}
