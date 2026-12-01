@@ -10,6 +10,7 @@ import (
 
 	"github.com/hughcube/statusline/internal/agent"
 	"github.com/hughcube/statusline/internal/billing"
+	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/gitstats"
 	"github.com/hughcube/statusline/internal/mcpcfg"
 	"github.com/hughcube/statusline/internal/observe"
@@ -28,6 +29,8 @@ type BarResult struct {
 	Fields    *agent.Fields
 	Git       render.Git
 	Billing   billing.State
+	// Stage is per-stage wall time in milliseconds, for diag captures only.
+	Stage map[string]int64
 }
 
 // BarOptions configures optional bar rendering and side-channel features.
@@ -52,14 +55,24 @@ func BarWith(raw []byte, agentName string, widthOverride int, mcpEnabled bool) B
 
 // BarWithOptions renders the two status lines with explicit options.
 func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
+	stage := map[string]int64{}
+	mark := func(name string, since time.Time) time.Time {
+		now := time.Now()
+		stage[name] = now.Sub(since).Milliseconds()
+		return now
+	}
+	t0 := time.Now()
 	p := agent.Parse(raw)
 	a := agent.Resolve(agentName, p)
 	f := a.Parse(p)
-	if opts.MCPEnabled {
+	t := mark("parse", t0)
+	if opts.MCPEnabled && budget.Allow() {
 		// CountCached keeps this to a single small file read per frame; the
-		// count path alone was ~17ms of the host's 5s status-line budget.
+		// count path alone was ~17ms of the host's 5s status-line budget, so it
+		// is also the first thing to drop when the frame is already slow.
 		f.MCPEnabled, _ = mcpcfg.CountCached(CacheDir(), a.Name(), f.Dir)
 	}
+	t = mark("mcp", t)
 
 	// Share the unified title cache with the status bar: if f.Session is a raw
 	// machine ID/UUID and the title cache exists, render the real title.
@@ -91,6 +104,7 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 		st := gitstats.Load(getCacheDir(), root, native, os.Getenv("STATUSLINE_TESTING") == "1")
 		git = render.Git{Branch: st.Branch, Dirty: st.Dirty, Ahead: st.Ahead, Behind: st.Behind, Add: st.Add, Del: st.Del}
 	}
+	t = mark("git", t)
 
 	// The balance is a cache read only; a miss or an expired entry schedules a
 	// detached worker and this frame renders the previous value immediately.
@@ -119,19 +133,24 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 		}
 	}
 
+	t = mark("billing", t)
+
 	// Render before the side channel runs. The observation may spend a
 	// millisecond on a temp file and a rename, and the host is timing this frame;
 	// nothing it writes may sit between the payload and the output.
 	output := render.BuildWith(f, a.Name(), probeW, git, bill)
+	t = mark("render", t)
 
-	if a.Name() == "antigravity" && observe.EnabledFor("antigravity", opts.ObserveAgy) {
+	if a.Name() == "antigravity" && observe.EnabledFor("antigravity", opts.ObserveAgy) && budget.Allow() {
 		observe.RecordAntigravity(getCacheDir(), p, time.Now())
 	}
-	if observeCB && haveSrc {
+	if observeCB && haveSrc && budget.Allow() {
 		now := time.Now()
 		observe.RecordCodeBuddy(getCacheDir(), observe.CodeBuddyIdentity{UID: cred.UID, Account: cred.Account},
 			p, creditsSnap(bstate, now), now)
 	}
+
+	mark("observe", t)
 
 	return BarResult{
 		Output:    output,
@@ -141,6 +160,7 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 		Fields:    f,
 		Git:       git,
 		Billing:   bstate,
+		Stage:     stage,
 	}
 }
 

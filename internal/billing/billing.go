@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
+	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/pathx"
 )
 
@@ -288,7 +289,14 @@ func LoadSource(cacheDir, agentName string, src agent.BillingSource) State {
 	e := readEntry(path)
 	now := time.Now()
 	if shouldRefresh(e, now, ttl) && acquireLock(path) {
-		spawnWorker(agentName, path)
+		if budget.AllowSpawn() {
+			spawnWorker(agentName, path)
+		} else {
+			// The frame is already over budget (or already started a worker):
+			// give the slot back so the next frame retries instead of waiting
+			// out lockTTL.
+			releaseLock(path)
+		}
 	}
 	return stateFrom(e, src, now, ttl)
 }

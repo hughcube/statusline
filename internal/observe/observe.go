@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
@@ -121,4 +122,68 @@ func writeAtomicJSON(path string, v any) {
 		return
 	}
 	cleanup = false
+	// Sweep leftovers while we are already in this directory. Throttled to once
+	// per hour inside pruneDir.
+	pruneDir(dir, time.Now())
+}
+
+const (
+	// tmpMaxAge is how long a *.tmp.* file may linger before it is presumed
+	// abandoned: a live writer only ever keeps one for a few milliseconds.
+	tmpMaxAge = time.Hour
+	// recordMaxAge is how long a record may sit unread before it is dropped.
+	// Consumers ignore anything older than their own window (days), so a month
+	// is safely beyond every reader.
+	recordMaxAge = 30 * 24 * time.Hour
+	// pruneInterval bounds the directory scan to once per hour per directory.
+	pruneInterval = time.Hour
+)
+
+// pruneState remembers when each observation directory was last swept.
+var pruneState = struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}{last: map[string]time.Time{}}
+
+// pruneDir removes leftovers that no frame will ever need again:
+//
+//   - *.tmp.* files abandoned by a process killed between CreateTemp and rename;
+//   - records older than recordMaxAge, which every consumer already ignores.
+//
+// It is called from the write path, which is itself throttled, and does its own
+// directory scan at most once per hour, so a fast frame never pays for it.
+func pruneDir(dir string, now time.Time) {
+	pruneState.mu.Lock()
+	if last, ok := pruneState.last[dir]; ok && now.Sub(last) < pruneInterval {
+		pruneState.mu.Unlock()
+		return
+	}
+	pruneState.last[dir] = now
+	pruneState.mu.Unlock()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		age := now.Sub(info.ModTime())
+		switch {
+		case strings.Contains(name, ".tmp."):
+			if age >= tmpMaxAge {
+				_ = os.Remove(filepath.Join(dir, name))
+			}
+		case strings.HasSuffix(name, ".json"):
+			if age >= recordMaxAge {
+				_ = os.Remove(filepath.Join(dir, name))
+			}
+		}
+	}
 }

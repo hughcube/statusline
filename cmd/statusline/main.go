@@ -24,6 +24,7 @@ import (
 	"github.com/hughcube/statusline/internal/agent"
 	"github.com/hughcube/statusline/internal/app"
 	"github.com/hughcube/statusline/internal/billing"
+	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/diag"
 	"github.com/hughcube/statusline/internal/gitstats"
 )
@@ -40,6 +41,7 @@ func main() {
 		}
 	}()
 	diag.SetVersion(version)
+	budget.Frame() // 从进程启动就开始计时：预算是给宿主的，不是给某个函数的
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
@@ -127,6 +129,7 @@ func runBar(args []string) int {
 		Output:     res.Output,
 		Extra:      res.Git,
 		Billing:    billDiag,
+		Stage:      res.Stage,
 	})
 	fmt.Println(res.Output)
 	return 0
