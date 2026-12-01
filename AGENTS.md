@@ -233,6 +233,14 @@ older than an hour (a process killed between temp and rename) and records older
 than 30 days are removed. Consumers ignore records after days, so nothing in use
 is ever collected.
 
+**Never resolve a time zone in a frame.** The first touch of `time.Local` in a process
+costs 60-135 ms on Windows (the zone comes from the registry, and the filter
+driver makes that read expensive). A frame is a fresh process, so a single
+`time.Unix(...).In(time.Local).Format(...)` buys that stall — and a frame that pays
+it is a frame the host drops. Anything that needs a local calendar day is grouped
+by the refresh worker and stored in the cache (`expiry_days`); the frame formats
+nothing.
+
 ### Record schema (codebuddy)
 
 | Field | Type | Notes |
