@@ -28,6 +28,9 @@ type Info struct {
 	Output     string
 	Extra      any
 	Billing    any // cached balance state; never contains a credential
+	// Stage holds per-stage milliseconds. It is what turns "this frame was slow"
+	// into "this stage was slow" the next time a status line goes missing.
+	Stage map[string]int64
 }
 
 // DirName is the cache sub-directory that holds captures.

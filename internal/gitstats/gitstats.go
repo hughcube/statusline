@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/pathx"
 )
 
@@ -156,7 +157,13 @@ func Load(cacheDir, root, native string, sync bool) Stats {
 	// Only one frame may own the refresh: without this, a stale cache at 3-5 fps
 	// spawns a git process per frame until the worker writes the result.
 	if acquireLock(path) {
-		refreshAsync(path, native)
+		if budget.AllowSpawn() {
+			refreshAsync(path, native)
+		} else {
+			// Over budget (or a worker already started this frame): release the
+			// slot so the next frame can retry.
+			releaseLock(path)
+		}
 	}
 	return st
 }

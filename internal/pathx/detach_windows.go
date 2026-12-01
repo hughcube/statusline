@@ -13,6 +13,6 @@ import (
 func DetachCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
-		CreationFlags: 0x08000000, // CREATE_NO_WINDOW
+		CreationFlags: 0x08000000 | 0x00004000, // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS // CREATE_NO_WINDOW
 	}
 }

@@ -30,19 +30,20 @@ func Dir() string {
 }
 
 type record struct {
-	Time     string          `json:"time"`
-	Kind     string          `json:"kind"`
-	Shard    string          `json:"shard"`
-	Build    build           `json:"build"`
-	Agent    string          `json:"agent"`
-	Session  string          `json:"session,omitempty"`
-	Width    int             `json:"width"`
-	WidthSrc string          `json:"width_src"`
-	Duration int64           `json:"duration_ms"`
-	Payload  json.RawMessage `json:"payload"`
-	Output   string          `json:"output"`
-	Extra    any             `json:"extra,omitempty"`
-	Billing  any             `json:"billing,omitempty"`
+	Time     string           `json:"time"`
+	Kind     string           `json:"kind"`
+	Shard    string           `json:"shard"`
+	Build    build            `json:"build"`
+	Agent    string           `json:"agent"`
+	Session  string           `json:"session,omitempty"`
+	Width    int              `json:"width"`
+	WidthSrc string           `json:"width_src"`
+	Duration int64            `json:"duration_ms"`
+	Payload  json.RawMessage  `json:"payload"`
+	Output   string           `json:"output"`
+	Extra    any              `json:"extra,omitempty"`
+	Billing  any              `json:"billing,omitempty"`
+	Stage    map[string]int64 `json:"stage,omitempty"`
 }
 
 type build struct {
@@ -112,6 +113,7 @@ func Capture(in Info) {
 		Output:   in.Output,
 		Extra:    in.Extra,
 		Billing:  in.Billing,
+		Stage:    in.Stage,
 	}
 	if !json.Valid(rec.Payload) {
 		quoted, _ := json.Marshal(string(in.Payload))
