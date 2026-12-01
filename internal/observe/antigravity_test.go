@@ -12,25 +12,25 @@ import (
 
 func TestEnabledOptInAndTestingGate(t *testing.T) {
 	t.Setenv("STATUSLINE_TESTING", "")
+	t.Setenv("STATUSLINE_OBSERVE", "")
 	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
 
-	if EnabledFor("antigravity", false) {
-		t.Fatal("expected EnabledFor(antigravity,false) to default to false")
+	if Allowed("antigravity", "") {
+		t.Fatal("默认必须关闭")
 	}
-	if !EnabledFor("antigravity", true) {
-		t.Fatal("expected EnabledFor(antigravity,true) to enable recording")
+	if !Allowed("antigravity", "agy") {
+		t.Fatal("--observe=agy 应打开")
 	}
-
 	for _, val := range []string{"1", "true", "YES", "on"} {
 		t.Setenv("STATUSLINE_OBSERVE_AGY", val)
-		if !EnabledFor("antigravity", false) {
-			t.Fatalf("expected STATUSLINE_OBSERVE_AGY=%q to enable recording", val)
+		if !Allowed("antigravity", "") {
+			t.Fatalf("旧环境变量 STATUSLINE_OBSERVE_AGY=%q 仍必须生效", val)
 		}
 	}
-
+	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
 	t.Setenv("STATUSLINE_TESTING", "1")
-	if EnabledFor("antigravity", true) {
-		t.Fatal("expected STATUSLINE_TESTING=1 to suppress recording even with flag")
+	if Allowed("antigravity", "all") {
+		t.Fatal("STATUSLINE_TESTING=1 必须无条件关闭")
 	}
 }
 

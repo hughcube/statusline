@@ -70,7 +70,7 @@ func TestBarWithOptionsObserveAgyDefaultOffAndOptIn(t *testing.T) {
 	}
 
 	// Enabled via flag -> file must be created.
-	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 140, ObserveAgy: true})
+	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 140, Observe: "agy"})
 	if _, err := os.Stat(obsPath); err != nil {
 		t.Fatalf("expected observation file to exist when ObserveAgy=true: %v", err)
 	}

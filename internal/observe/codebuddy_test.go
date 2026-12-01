@@ -52,55 +52,88 @@ func readObsFile(t *testing.T, path string) CodeBuddyObs {
 	return got
 }
 
-func TestEnabledForPerAgentSwitch(t *testing.T) {
+func TestAllowedSpecParsing(t *testing.T) {
 	t.Setenv("STATUSLINE_TESTING", "")
+	t.Setenv("STATUSLINE_OBSERVE", "")
 	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
 	t.Setenv("STATUSLINE_OBSERVE_CB", "")
 
-	if EnabledFor("codebuddy", false) {
-		t.Fatal("codebuddy 观测默认必须关闭")
+	cases := []struct {
+		spec  string
+		agent string
+		want  bool
+	}{
+		{"", "codebuddy", false},
+		{"0", "codebuddy", false},
+		{"false", "codebuddy", false},
+		{"nonsense", "codebuddy", false},
+		{"all", "codebuddy", true},
+		{"all", "antigravity", true},
+		{"1", "antigravity", true},
+		{"*", "codebuddy", true},
+		{"cb", "codebuddy", true},
+		{"cb", "antigravity", false},
+		{"agy", "antigravity", true},
+		{"agy", "codebuddy", false},
+		{"cb,agy", "antigravity", true},
+		{"agy,cb", "codebuddy", true},
+		{" CB , AGY ", "codebuddy", true},
+		{"codebuddy", "codebuddy", true},
+		{"workbuddy", "codebuddy", true},
+		{"antigravity", "antigravity", true},
 	}
-	if !EnabledFor("codebuddy", true) {
-		t.Fatal("--observe-cb 应能打开 codebuddy 观测")
+	for _, tc := range cases {
+		if got := Allowed(tc.agent, tc.spec); got != tc.want {
+			t.Errorf("Allowed(%q, %q) = %v, want %v", tc.agent, tc.spec, got, tc.want)
+		}
 	}
 
-	// 每个 agent 的开关必须互不串台，否则升级一个通道会顺带打开另一个。
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "1")
-	if EnabledFor("codebuddy", false) {
-		t.Fatal("STATUSLINE_OBSERVE_AGY 不得打开 codebuddy 观测")
+	if got := Merge("", "cb"); got != "cb" {
+		t.Errorf("Merge 空 spec = %q", got)
 	}
+	if got := Merge("agy", "cb"); got != "agy,cb" {
+		t.Errorf("Merge = %q", got)
+	}
+	if !Allowed("antigravity", Merge("agy", "cb")) || !Allowed("codebuddy", Merge("agy", "cb")) {
+		t.Error("合并后的 spec 必须同时覆盖两个 agent")
+	}
+}
+
+func TestAllowedEnvironmentSources(t *testing.T) {
+	t.Setenv("STATUSLINE_TESTING", "")
+	t.Setenv("STATUSLINE_OBSERVE", "")
 	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
+	t.Setenv("STATUSLINE_OBSERVE_CB", "")
 
-	for _, val := range []string{"1", "true", "YES", "on", " 1 "} {
-		t.Setenv("STATUSLINE_OBSERVE_CB", val)
-		if !EnabledFor("codebuddy", false) {
-			t.Fatalf("STATUSLINE_OBSERVE_CB=%q 应打开观测", val)
-		}
-		if EnabledFor("antigravity", false) {
-			t.Fatalf("STATUSLINE_OBSERVE_CB=%q 不得打开 antigravity 观测", val)
-		}
+	// 通用环境变量：一次打开全部
+	t.Setenv("STATUSLINE_OBSERVE", "1")
+	if !Allowed("codebuddy", "") || !Allowed("antigravity", "") {
+		t.Fatal("STATUSLINE_OBSERVE=1 应打开所有支持的 agent")
 	}
 
-	for _, val := range []string{"0", "off", "no", "false", "", "yes please"} {
-		t.Setenv("STATUSLINE_OBSERVE_CB", val)
-		if EnabledFor("codebuddy", false) {
-			t.Fatalf("STATUSLINE_OBSERVE_CB=%q 不得打开观测", val)
-		}
+	// 通用环境变量也能只点名一个
+	t.Setenv("STATUSLINE_OBSERVE", "agy")
+	if Allowed("codebuddy", "") {
+		t.Fatal("STATUSLINE_OBSERVE=agy 不得打开 codebuddy")
+	}
+	if !Allowed("antigravity", "") {
+		t.Fatal("STATUSLINE_OBSERVE=agy 应打开 antigravity")
 	}
 
-	// 没登记开关的 agent 只能靠显式 flag。
-	if EnabledFor("claude", false) {
-		t.Fatal("未知 agent 不得被环境变量打开")
+	// 旧的 per-agent 变量仍然独立生效
+	t.Setenv("STATUSLINE_OBSERVE", "")
+	t.Setenv("STATUSLINE_OBSERVE_CB", "on")
+	if !Allowed("codebuddy", "") {
+		t.Fatal("STATUSLINE_OBSERVE_CB 仍必须生效")
 	}
-	if !EnabledFor("claude", true) {
-		t.Fatal("显式 flag 应对未知 agent 生效")
+	if Allowed("antigravity", "") {
+		t.Fatal("STATUSLINE_OBSERVE_CB 不得影响 antigravity")
 	}
 
-	// 测试模式一律静音，保证 CI 不写任何真实缓存。
-	t.Setenv("STATUSLINE_OBSERVE_CB", "1")
+	// 测试模式压倒一切
 	t.Setenv("STATUSLINE_TESTING", "1")
-	if EnabledFor("codebuddy", true) {
-		t.Fatal("STATUSLINE_TESTING=1 必须无条件关闭观测")
+	if Allowed("codebuddy", "all") || Allowed("antigravity", "all") {
+		t.Fatal("STATUSLINE_TESTING=1 必须无条件关闭")
 	}
 }
 

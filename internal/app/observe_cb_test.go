@@ -109,7 +109,7 @@ func TestBarWithOptionsObserveCodeBuddyDefaultOffAndOptIn(t *testing.T) {
 	}
 
 	// 打开 flag：写一份，且渲染结果必须逐字节不变。
-	on := BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, ObserveCB: true})
+	on := BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, Observe: "cb"})
 	if on.Output != off.Output {
 		t.Fatalf("旁路观测改变了状态栏输出:\n%s\n--- vs ---\n%s", off.Output, on.Output)
 	}
@@ -159,7 +159,7 @@ func TestBarWithOptionsObserveCodeBuddyDefaultOffAndOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	claudePayload := []byte(`{"workspace":{"current_dir":"C:/fixture/project"},"model":{"display_name":"Opus"},"rate_limits":{"five_hour":{"used_percentage":10}}}`)
-	BarWithOptions(claudePayload, "claude", BarOptions{WidthOverride: 120, ObserveCB: true})
+	BarWithOptions(claudePayload, "claude", BarOptions{WidthOverride: 120, Observe: "cb"})
 	if _, err := os.Stat(obsPath); !os.IsNotExist(err) {
 		t.Fatalf("claude 帧不应写 codebuddy 观测, err=%v", err)
 	}
@@ -173,7 +173,7 @@ func TestBarWithOptionsObserveCodeBuddySilentWithoutCredential(t *testing.T) {
 	t.Setenv("STATUSLINE_BILLING", "off")
 	t.Setenv("CODEBUDDY_AUTH_TOKEN", "")
 
-	BarWithOptions([]byte(cbStatusPayload), "codebuddy", BarOptions{WidthOverride: 100, ObserveCB: true})
+	BarWithOptions([]byte(cbStatusPayload), "codebuddy", BarOptions{WidthOverride: 100, Observe: "cb"})
 
 	entries, _ := filepath.Glob(filepath.Join(cacheDir, "statusline", "observations", "codebuddy", "*.json"))
 	if len(entries) != 0 {
@@ -254,7 +254,7 @@ func TestBarWithOptionsObserveCodeBuddyRespectsTestingAndAgentGate(t *testing.T)
 
 	// 1) 测试模式无条件静默，即使显式打开 flag
 	t.Setenv("STATUSLINE_TESTING", "1")
-	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, ObserveCB: true})
+	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, Observe: "cb"})
 	if has() {
 		t.Fatal("STATUSLINE_TESTING=1 时不得写观测")
 	}
@@ -268,7 +268,7 @@ func TestBarWithOptionsObserveCodeBuddyRespectsTestingAndAgentGate(t *testing.T)
 	}
 
 	// 3) 对照：flag 仍然有效
-	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, ObserveCB: true})
+	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, Observe: "cb"})
 	if !has() {
 		t.Fatal("flag 应能打开观测")
 	}
@@ -284,7 +284,7 @@ func TestBarWithOptionsObserveCodeBuddyRespectsTestingAndAgentGate(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, ObserveCB: true})
+	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, Observe: "cb"})
 	if has() {
 		t.Fatal("解析不出积分时不得发布 credits（哪怕 total 是 0）")
 	}

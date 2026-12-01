@@ -184,8 +184,15 @@ the bar renders.
 
 | Agent | Flag | Environment switch | Written when |
 | :--- | :--- | :--- | :--- |
-| antigravity | `--observe-agy` | `STATUSLINE_OBSERVE_AGY=1` | the payload carries `quota` |
-| codebuddy | `--observe-cb` | `STATUSLINE_OBSERVE_CB=1` | the frame has an attributable uid plus credits or `rate_limits` |
+| antigravity | `--observe=agy` | `STATUSLINE_OBSERVE=agy` | the payload carries `quota` |
+| codebuddy | `--observe=cb` | `STATUSLINE_OBSERVE=cb` | the frame has an attributable uid plus credits or `rate_limits` |
+| any | `--observe` | `STATUSLINE_OBSERVE=1` | every supported agent |
+
+`--observe` with no value means "every supported agent"; `--observe=cb,agy` picks a
+subset. `--observe-agy` / `--observe-cb` and
+`STATUSLINE_OBSERVE_AGY` / `STATUSLINE_OBSERVE_CB` still work (they shipped first and a host
+command must never lose recording), but new configurations should use the
+generic form.
 
 - Off by default. `STATUSLINE_TESTING=1` always suppresses it, and the flag wins
   over the environment switch.
