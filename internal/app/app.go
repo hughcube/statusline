@@ -56,6 +56,11 @@ func BarWith(raw []byte, agentName string, widthOverride int, mcpEnabled bool) B
 
 // BarWithOptions renders the two status lines with explicit options.
 func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
+	// The frame's budget starts here: everything the budget gates (MCP count,
+	// git/billing workers, observation writes) happens inside this call, and a
+	// caller that is not main -- a test, the title path -- must get a fresh
+	// window instead of inheriting a timer from process start.
+	budget.Frame()
 	stage := map[string]int64{}
 	mark := func(name string, since time.Time) time.Time {
 		now := time.Now()
