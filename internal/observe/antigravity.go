@@ -1,10 +1,3 @@
-// Package observe persists lightweight passive telemetry snapshots from
-// statusline payloads into statusline's own cache directory so external tools
-// (such as agy-hub) can consume live quota observations without coupling to
-// their private storage schemas or performing extra API probes.
-//
-// Recording is strictly opt-in (disabled by default) and enabled only via
-// --observe-agy or STATUSLINE_OBSERVE_AGY=1/true/on/yes.
 package observe
 
 import (
@@ -19,28 +12,9 @@ import (
 )
 
 const (
-	obsRootDir       = "observations"
-	obsAgentDir      = "antigravity"
-	minWriteInterval = 60 * time.Second
-	minForceInterval = 5 * time.Second
-	fracDeltaThresh  = 0.005
+	obsAgentDir     = "antigravity"
+	fracDeltaThresh = 0.005
 )
-
-// Enabled reports whether passive Antigravity observation recording should run.
-// It is disabled by default and always suppressed when STATUSLINE_TESTING=1.
-func Enabled(flagOn bool) bool {
-	if os.Getenv("STATUSLINE_TESTING") == "1" {
-		return false
-	}
-	if flagOn {
-		return true
-	}
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("STATUSLINE_OBSERVE_AGY"))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
 
 // AntigravityObs is the schema written to
 // <cacheDir>/observations/antigravity/<email>.json.
@@ -52,13 +26,6 @@ type AntigravityObs struct {
 	Version    string                    `json:"version,omitempty"`
 	Model      *ModelInfo                `json:"model,omitempty"`
 	Quota      map[string]map[string]any `json:"quota"`
-}
-
-// ModelInfo captures the active model reported in the statusline payload.
-type ModelInfo struct {
-	ID          string `json:"id,omitempty"`
-	DisplayName string `json:"display_name,omitempty"`
-	Effort      string `json:"effort,omitempty"`
 }
 
 // RecordAntigravity extracts email + quota from p and atomically writes an
@@ -119,19 +86,6 @@ func isSafeEmail(email string) bool {
 	return true
 }
 
-func extractModel(p *agent.Payload) *ModelInfo {
-	id := strings.TrimSpace(p.Str("model", "id"))
-	name := strings.TrimSpace(p.Str("model", "display_name"))
-	effort := strings.TrimSpace(p.Str("effort", "level"))
-	if effort == "" {
-		effort = strings.TrimSpace(p.Str("model", "effort"))
-	}
-	if id == "" && name == "" && effort == "" {
-		return nil
-	}
-	return &ModelInfo{ID: id, DisplayName: name, Effort: effort}
-}
-
 func normalizeQuota(raw map[string]any, now time.Time) map[string]map[string]any {
 	out := make(map[string]map[string]any, len(raw))
 	for k, v := range raw {
@@ -167,6 +121,11 @@ func shouldSkipWrite(path string, next *AntigravityObs, now time.Time) bool {
 		return false
 	}
 	age := now.Sub(prevAt)
+	if age < -minForceInterval {
+		// Clock moved backwards: rewrite instead of freezing the file until the
+		// old timestamp catches up.
+		return false
+	}
 	if age < 0 {
 		age = 0
 	}
@@ -215,38 +174,4 @@ func resetTimeChanged(prev, next string) bool {
 		return math.Abs(nt.Sub(pt).Seconds()) >= 60
 	}
 	return true
-}
-
-func writeAtomicJSON(path string, v any) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
-	}
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return
-	}
-	data = append(data, '\n')
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp.*")
-	if err != nil {
-		return
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return
-	}
-	if err := tmp.Close(); err != nil {
-		return
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return
-	}
-	cleanup = false
 }

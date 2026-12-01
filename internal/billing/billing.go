@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,11 @@ const (
 	officialBaseURL  = "https://api.deepseek.com"
 	balanceEndpoint  = officialBaseURL + "/user/balance"
 
+	// ProviderCodeBuddy identifies the shared CodeBuddy / WorkBuddy credits pool.
+	// It is exported so callers that hold a State can tell a credits snapshot
+	// from a cash balance without duplicating the id.
+	ProviderCodeBuddy = providerCodeBuddy
+
 	// providerCodeBuddy is the shared CodeBuddy / WorkBuddy credits pool. It is
 	// a different shape from a cash balance: one total plus a daily expiry
 	// schedule, so it renders as one grouped segment instead of a label+amount.
@@ -47,6 +53,8 @@ const (
 	creditsUserAgent        = "WorkBuddy/1.0.0 (Windows NT 10.0; Win64; x64)"
 	// creditsWindow is the rolling look-ahead for "expiring soon".
 	creditsWindow = 24 * time.Hour
+	// maxCredits bounds a believable pool; anything larger is a broken payload.
+	maxCredits = 1e9
 
 	cacheSubdir  = "billing"
 	cacheSuffix  = ".json"
@@ -91,6 +99,25 @@ type State struct {
 	// Both stay empty for balance-style providers.
 	Account  string
 	Expiring string
+
+	// AmountValue / ExpiringValue are the same numbers as Amount / Expiring in
+	// machine-readable form, and Schedule is the raw expiry list behind Expiring.
+	// The observation channel (internal/observe) consumes them so it never has to
+	// parse a display string back into a number. Balance-style providers leave
+	// them at zero / nil.
+	//
+	// Schedule is deliberately raw: grouping it per calendar day costs an
+	// allocation and a sort, and only the opt-in observation channel needs that
+	// shape. Callers that want it use ExpiryDays.
+	AmountValue   float64
+	ExpiringValue float64
+	Schedule      [][2]float64
+}
+
+// Expiry is one local calendar day on which credits lapse.
+type Expiry struct {
+	Day    string // YYYY-MM-DD, local time
+	Amount float64
 }
 
 // providerLabel maps the provider id to the short display name used by the
@@ -242,6 +269,20 @@ func Load(cacheDir, agentName string) State {
 	if !ok {
 		return State{}
 	}
+	return LoadSource(cacheDir, agentName, src)
+}
+
+// PickSource returns the credential this agent would bill against.
+//
+// Callers that also need the account identity (the observation channel) take it
+// from here instead of picking again: one pick per frame, and the identity can
+// never disagree with the number.
+func PickSource(agentName string) (agent.BillingSource, bool) {
+	return pick(SourcesFor(agentName))
+}
+
+// LoadSource is Load with the credential already resolved by PickSource.
+func LoadSource(cacheDir, agentName string, src agent.BillingSource) State {
 	ttl := effectiveTTLFor(src.Provider)
 	path := CachePath(cacheDir, src)
 	e := readEntry(path)
@@ -304,6 +345,9 @@ func stateFrom(e entry, src agent.BillingSource, now time.Time, ttl time.Duratio
 		if c.Expiring > 0 {
 			st.Expiring = formatCredits(c.Expiring)
 		}
+		st.AmountValue = c.Total
+		st.ExpiringValue = c.Expiring
+		st.Schedule = c.Schedule
 		st.Stale = age > staleAfter(ttl) || e.status == statusErr
 		return st
 	}
@@ -644,6 +688,10 @@ func parseBalance(raw []byte) (balance, bool) {
 type credits struct {
 	Total    float64
 	Expiring float64
+	// Schedule is the raw [unix_end, remaining] list the summary reported. It
+	// is kept so callers that need the shape (the observation channel) never
+	// have to read the cache envelope themselves.
+	Schedule [][2]float64
 }
 
 // postJSON performs one POST with the billing gateway headers. The gateway
@@ -754,11 +802,17 @@ func parseCredits(raw json.RawMessage, now time.Time) (credits, bool) {
 		return credits{}, false
 	}
 
-	out := credits{Total: toFloat(sum.Data.TotalCredits)}
+	out := credits{Total: toFloat(sum.Data.TotalCredits), Schedule: env.Expiry}
 	if out.Total == 0 {
 		for _, p := range sum.Data.Packages {
 			out.Total += toFloat(p.CycleRemainCapacity)
 		}
+	}
+	// A pool this size cannot be real, and drawing it would overflow the counter
+	// (the bar once rendered 1e307 as "0"). Treat it as an unreadable payload
+	// instead of publishing a number nobody can reconcile.
+	if out.Total < 0 || out.Total > maxCredits {
+		return credits{}, false
 	}
 
 	deadline := float64(now.Add(creditsWindow).Unix())
@@ -794,6 +848,40 @@ func expiryPoints(raw json.RawMessage) [][2]float64 {
 		points = append(points, [2]float64{float64(end.Unix()), remain})
 	}
 	return points
+}
+
+// ExpiryDays groups the schedule by local calendar day, keeping only days that
+// have not ended yet: a day that already passed must never look like upcoming
+// credit loss.
+//
+// It is exported for the observation channel alone; the hot rendering path never
+// calls it, so a disabled channel costs nothing.
+func ExpiryDays(schedule [][2]float64, now time.Time) []Expiry {
+	if len(schedule) == 0 {
+		return nil
+	}
+	nowUnix := float64(now.Unix())
+	amounts := make(map[string]float64, len(schedule))
+	days := make([]string, 0, len(schedule))
+	for _, p := range schedule {
+		if p[1] <= 0 || p[0] <= nowUnix {
+			continue
+		}
+		day := time.Unix(int64(p[0]), 0).In(time.Local).Format("2006-01-02")
+		if _, seen := amounts[day]; !seen {
+			days = append(days, day)
+		}
+		amounts[day] += p[1]
+	}
+	if len(days) == 0 {
+		return nil
+	}
+	sort.Strings(days)
+	out := make([]Expiry, 0, len(days))
+	for _, d := range days {
+		out = append(out, Expiry{Day: d, Amount: math.Round(amounts[d]*100) / 100})
+	}
+	return out
 }
 
 // toFloat accepts the numeric shapes this API mixes: JSON numbers and strings.

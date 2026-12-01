@@ -14,22 +14,22 @@ func TestEnabledOptInAndTestingGate(t *testing.T) {
 	t.Setenv("STATUSLINE_TESTING", "")
 	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
 
-	if Enabled(false) {
-		t.Fatal("expected Enabled(false) to default to false")
+	if EnabledFor("antigravity", false) {
+		t.Fatal("expected EnabledFor(antigravity,false) to default to false")
 	}
-	if !Enabled(true) {
-		t.Fatal("expected Enabled(true) to enable recording")
+	if !EnabledFor("antigravity", true) {
+		t.Fatal("expected EnabledFor(antigravity,true) to enable recording")
 	}
 
 	for _, val := range []string{"1", "true", "YES", "on"} {
 		t.Setenv("STATUSLINE_OBSERVE_AGY", val)
-		if !Enabled(false) {
+		if !EnabledFor("antigravity", false) {
 			t.Fatalf("expected STATUSLINE_OBSERVE_AGY=%q to enable recording", val)
 		}
 	}
 
 	t.Setenv("STATUSLINE_TESTING", "1")
-	if Enabled(true) {
+	if EnabledFor("antigravity", true) {
 		t.Fatal("expected STATUSLINE_TESTING=1 to suppress recording even with flag")
 	}
 }
@@ -127,5 +127,27 @@ func TestRecordAntigravityRejectsUnsafeEmailAndMissingQuota(t *testing.T) {
 	entries, _ := filepath.Glob(filepath.Join(cacheDir, "observations", "antigravity", "*.json"))
 	if len(entries) != 0 {
 		t.Fatalf("expected no files written for invalid payloads, got %v", entries)
+	}
+}
+
+func TestRecordAntigravityRewritesFutureStampedFile(t *testing.T) {
+	cacheDir := t.TempDir()
+	base := time.Date(2026, 12, 1, 8, 30, 0, 0, time.UTC)
+	p := agent.Parse([]byte(`{"product":"antigravity","email":"a@b.com","quota":{"gemini-5h":{"remaining_fraction":0.5}}}`))
+	path := ObservationPath(cacheDir, "a@b.com")
+
+	RecordAntigravity(cacheDir, p, base.Add(time.Hour))
+	RecordAntigravity(cacheDir, p, base)
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got AntigravityObs
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.CapturedAt != "2026-12-01T08:30:00Z" {
+		t.Fatalf("时钟回拨后应立即重写, got %q", got.CapturedAt)
 	}
 }
