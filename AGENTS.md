@@ -182,17 +182,16 @@ the bar renders.
 <cache>/statusline/observations/codebuddy/<key>.json
 ```
 
-| Agent | Flag | Environment switch | Written when |
-| :--- | :--- | :--- | :--- |
-| antigravity | `--observe=agy` | `STATUSLINE_OBSERVE=agy` | the payload carries `quota` |
-| codebuddy | `--observe=cb` | `STATUSLINE_OBSERVE=cb` | the frame has an attributable uid plus credits or `rate_limits` |
-| any | `--observe` | `STATUSLINE_OBSERVE=1` | every supported agent |
+| Flag | Environment switch | Written when |
+| :--- | :--- | :--- |
+| `--observe` | `STATUSLINE_OBSERVE=1` | this agent has an observation channel |
 
-`--observe` with no value means "every supported agent"; `--observe=cb,agy` picks a
-subset. `--observe-agy` / `--observe-cb` and
-`STATUSLINE_OBSERVE_AGY` / `STATUSLINE_OBSERVE_CB` still work (they shipped first and a host
-command must never lose recording), but new configurations should use the
-generic form.
+One switch, no agent name: every host runs its own status-line command, so the
+agent is whoever invoked us. `--observe` takes no value;
+`--observe-agy` / `--observe-cb` and
+`STATUSLINE_OBSERVE_AGY` / `STATUSLINE_OBSERVE_CB` are still accepted as plain "on" so a
+host command written before this switch existed neither exits 2 (which would
+blank the line) nor loses recording.
 
 - Off by default. `STATUSLINE_TESTING=1` always suppresses it, and the flag wins
   over the environment switch.

@@ -52,87 +52,55 @@ func readObsFile(t *testing.T, path string) CodeBuddyObs {
 	return got
 }
 
-func TestAllowedSpecParsing(t *testing.T) {
+func TestEnabledSwitch(t *testing.T) {
 	t.Setenv("STATUSLINE_TESTING", "")
 	t.Setenv("STATUSLINE_OBSERVE", "")
 	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
 	t.Setenv("STATUSLINE_OBSERVE_CB", "")
 
-	cases := []struct {
-		spec  string
-		agent string
-		want  bool
-	}{
-		{"", "codebuddy", false},
-		{"0", "codebuddy", false},
-		{"false", "codebuddy", false},
-		{"nonsense", "codebuddy", false},
-		{"all", "codebuddy", true},
-		{"all", "antigravity", true},
-		{"1", "antigravity", true},
-		{"*", "codebuddy", true},
-		{"cb", "codebuddy", true},
-		{"cb", "antigravity", false},
-		{"agy", "antigravity", true},
-		{"agy", "codebuddy", false},
-		{"cb,agy", "antigravity", true},
-		{"agy,cb", "codebuddy", true},
-		{" CB , AGY ", "codebuddy", true},
-		{"codebuddy", "codebuddy", true},
-		{"workbuddy", "codebuddy", true},
-		{"antigravity", "antigravity", true},
-	}
-	for _, tc := range cases {
-		if got := Allowed(tc.agent, tc.spec); got != tc.want {
-			t.Errorf("Allowed(%q, %q) = %v, want %v", tc.agent, tc.spec, got, tc.want)
+	// 打开：裸开关、常见真值，以及上一版遗留的 --observe=cb/agy 写法
+	for _, v := range []string{"1", "true", "YES", "on", "all", "cb", "agy", "cb,agy", "whatever"} {
+		if !Enabled(v) {
+			t.Errorf("Enabled(%q) = false, want true", v)
 		}
 	}
-
-	if got := Merge("", "cb"); got != "cb" {
-		t.Errorf("Merge 空 spec = %q", got)
-	}
-	if got := Merge("agy", "cb"); got != "agy,cb" {
-		t.Errorf("Merge = %q", got)
-	}
-	if !Allowed("antigravity", Merge("agy", "cb")) || !Allowed("codebuddy", Merge("agy", "cb")) {
-		t.Error("合并后的 spec 必须同时覆盖两个 agent")
+	// 关闭：空值与显式关闭
+	for _, v := range []string{"", "  ", "0", "false", "no", "off", "OFF"} {
+		if Enabled(v) {
+			t.Errorf("Enabled(%q) = true, want false", v)
+		}
 	}
 }
 
-func TestAllowedEnvironmentSources(t *testing.T) {
+func TestEnabledEnvironmentSources(t *testing.T) {
 	t.Setenv("STATUSLINE_TESTING", "")
 	t.Setenv("STATUSLINE_OBSERVE", "")
 	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
 	t.Setenv("STATUSLINE_OBSERVE_CB", "")
 
-	// 通用环境变量：一次打开全部
 	t.Setenv("STATUSLINE_OBSERVE", "1")
-	if !Allowed("codebuddy", "") || !Allowed("antigravity", "") {
-		t.Fatal("STATUSLINE_OBSERVE=1 应打开所有支持的 agent")
+	if !Enabled("") {
+		t.Fatal("STATUSLINE_OBSERVE=1 应打开观测")
+	}
+	t.Setenv("STATUSLINE_OBSERVE", "0")
+	if Enabled("") {
+		t.Fatal("STATUSLINE_OBSERVE=0 不应打开观测")
 	}
 
-	// 通用环境变量也能只点名一个
-	t.Setenv("STATUSLINE_OBSERVE", "agy")
-	if Allowed("codebuddy", "") {
-		t.Fatal("STATUSLINE_OBSERVE=agy 不得打开 codebuddy")
-	}
-	if !Allowed("antigravity", "") {
-		t.Fatal("STATUSLINE_OBSERVE=agy 应打开 antigravity")
-	}
-
-	// 旧的 per-agent 变量仍然独立生效
-	t.Setenv("STATUSLINE_OBSERVE", "")
-	t.Setenv("STATUSLINE_OBSERVE_CB", "on")
-	if !Allowed("codebuddy", "") {
+	// 旧的分 agent 变量现在只当"开"用：开关本来就属于某一个宿主命令
+	t.Setenv("STATUSLINE_OBSERVE_CB", "1")
+	if !Enabled("") {
 		t.Fatal("STATUSLINE_OBSERVE_CB 仍必须生效")
 	}
-	if Allowed("antigravity", "") {
-		t.Fatal("STATUSLINE_OBSERVE_CB 不得影响 antigravity")
+	t.Setenv("STATUSLINE_OBSERVE_CB", "")
+	t.Setenv("STATUSLINE_OBSERVE_AGY", "on")
+	if !Enabled("") {
+		t.Fatal("STATUSLINE_OBSERVE_AGY 仍必须生效")
 	}
 
 	// 测试模式压倒一切
 	t.Setenv("STATUSLINE_TESTING", "1")
-	if Allowed("codebuddy", "all") || Allowed("antigravity", "all") {
+	if Enabled("1") {
 		t.Fatal("STATUSLINE_TESTING=1 必须无条件关闭")
 	}
 }

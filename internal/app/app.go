@@ -37,8 +37,8 @@ type BarResult struct {
 type BarOptions struct {
 	WidthOverride int
 	MCPEnabled    bool
-	// Observe selects which agents publish observation records: "" (off),
-	// "1"/"all", or a comma separated list of agent names/aliases ("cb", "agy").
+	// Observe switches the observation channel on for this frame (see
+	// observe.Enabled). The agent is whoever invoked us, not a parameter.
 	Observe string
 }
 
@@ -115,7 +115,7 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	// account than the number it carries. It is resolved at all only when one of
 	// the two consumers is enabled.
 	billingOn := !billing.Disabled()
-	observeCB := a.Name() == "codebuddy" && observe.Allowed("codebuddy", opts.Observe)
+	observeCB := a.Name() == "codebuddy" && observe.Enabled(opts.Observe)
 	var bstate billing.State
 	var cred agent.BillingSource
 	haveSrc := false
@@ -142,7 +142,7 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	output := render.BuildWith(f, a.Name(), probeW, git, bill)
 	t = mark("render", t)
 
-	if a.Name() == "antigravity" && observe.Allowed("antigravity", opts.Observe) && budget.Allow() {
+	if a.Name() == "antigravity" && observe.Enabled(opts.Observe) && budget.Allow() {
 		observe.RecordAntigravity(getCacheDir(), p, time.Now())
 	}
 	if observeCB && haveSrc && budget.Allow() {

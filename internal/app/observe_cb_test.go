@@ -259,13 +259,19 @@ func TestBarWithOptionsObserveCodeBuddyRespectsTestingAndAgentGate(t *testing.T)
 		t.Fatal("STATUSLINE_TESTING=1 时不得写观测")
 	}
 
-	// 2) antigravity 的开关不得打开 codebuddy 通道
+	// 2) 旧的分 agent 环境变量现在等价于"打开"（开关属于宿主命令，不区分 agent）
 	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "1")
+	t.Setenv("STATUSLINE_OBSERVE_CB", "1")
 	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120})
-	if has() {
-		t.Fatal("STATUSLINE_OBSERVE_AGY 不得打开 codebuddy 观测")
+	if !has() {
+		t.Fatal("STATUSLINE_OBSERVE_CB 仍必须打开观测")
 	}
+	for _, f := range mustGlob(t, obsDir) {
+		if err := os.Remove(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("STATUSLINE_OBSERVE_CB", "")
 
 	// 3) 对照：flag 仍然有效
 	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, Observe: "cb"})

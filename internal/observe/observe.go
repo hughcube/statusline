@@ -26,88 +26,47 @@ import (
 	"github.com/hughcube/statusline/internal/agent"
 )
 
-// observeEnv keeps the per-agent switches that shipped with the first version of
-// this channel. They are still honoured so an existing launcher never loses
-// recording, but the generic STATUSLINE_OBSERVE / --observe is the way forward.
-var observeEnv = map[string]string{
-	"antigravity": "STATUSLINE_OBSERVE_AGY",
-	"codebuddy":   "STATUSLINE_OBSERVE_CB",
-}
+// legacyEnv holds the per-agent switches that shipped before there was a single
+// one. They are read as "on", not as "on for that agent": the switch already
+// belongs to one host command, so naming the agent was never information.
+var legacyEnv = []string{"STATUSLINE_OBSERVE_AGY", "STATUSLINE_OBSERVE_CB"}
 
-// observeAliases maps every accepted spelling to a canonical agent name, so a
-// command line can say --observe=agy,cb without spelling both out.
-var observeAliases = map[string]string{
-	"agy":         "antigravity",
-	"antigravity": "antigravity",
-	"cb":          "codebuddy",
-	"codebuddy":   "codebuddy",
-	"workbuddy":   "codebuddy",
-}
-
-// truthy reports whether an environment value means "on".
-func truthy(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
-// Allowed reports whether agentName should record observations for this frame.
+// Enabled reports whether this frame should publish an observation record.
 //
-// Three sources can switch it on, in this order of specificity:
-//   - the command line (--observe, --observe=cb,agy, or a deprecated per-agent
-//     flag that main folds into the same spec);
-//   - STATUSLINE_OBSERVE, the generic launcher switch;
-//   - the per-agent environment variable this package shipped with.
+// One switch, no agent names: every host runs its own status-line command, so
+// "which agent" is already decided by who invoked us. Accepted values are the
+// usual truthy spellings; an empty or falsy value turns it off, and anything
+// else counts as on so --observe=cb (the spelling one release used) keeps
+// working instead of aborting the frame.
 //
 // STATUSLINE_TESTING=1 always wins so tests stay deterministic.
-func Allowed(agentName, spec string) bool {
+func Enabled(v string) bool {
 	if os.Getenv("STATUSLINE_TESTING") == "1" {
 		return false
 	}
-	if enabledBy(spec, agentName) {
+	if truthy(v) {
 		return true
 	}
-	if enabledBy(os.Getenv("STATUSLINE_OBSERVE"), agentName) {
+	if truthy(os.Getenv("STATUSLINE_OBSERVE")) {
 		return true
 	}
-	if name, ok := observeEnv[agentName]; ok {
-		return truthy(os.Getenv(name))
+	for _, name := range legacyEnv {
+		if truthy(os.Getenv(name)) {
+			return true
+		}
 	}
 	return false
 }
 
-// enabledBy reports whether spec names agentName, or switches every agent on.
-//
-// Accepted forms: "1/true/yes/on/all" for every agent, and a comma/space
-// separated list of agent names or aliases.
-func enabledBy(spec, agentName string) bool {
-	spec = strings.TrimSpace(spec)
-	if spec == "" {
+// truthy reports whether a value means "on". Everything except the explicit
+// off spellings is treated as on, so a stray agent name never disables the
+// channel by accident.
+func truthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "0", "false", "no", "off":
 		return false
 	}
-	for _, tok := range strings.FieldsFunc(strings.ToLower(spec), func(r rune) bool {
-		return r == ',' || r == ';' || r == ' ' || r == '	'
-	}) {
-		switch tok {
-		case "1", "true", "yes", "on", "all", "*":
-			return true
-		}
-		if name, ok := observeAliases[tok]; ok && name == agentName {
-			return true
-		}
-	}
-	return false
-}
-
-// Merge folds one agent alias into a spec, so a deprecated per-agent flag can
-// share the same code path as --observe.
-func Merge(spec, agent string) string {
-	if strings.TrimSpace(spec) == "" {
-		return agent
-	}
-	return spec + "," + agent
+	return true
 }
 
 const (
