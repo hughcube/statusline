@@ -28,7 +28,6 @@ import (
 	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/diag"
 	"github.com/hughcube/statusline/internal/gitstats"
-	"github.com/hughcube/statusline/internal/observe"
 )
 
 // version is injected at build time: -ldflags "-X main.version=1.2.3"
@@ -87,7 +86,7 @@ func versionString() string {
 
 func usage() {
 	fmt.Fprint(os.Stderr, "statusline — agent status bar / terminal title\n\n"+
-		"  statusline bar   [--agent NAME] [--width N] [--mcp] [--observe[=cb,agy]] [--debug]\n"+
+		"  statusline bar   [--agent NAME] [--width N] [--mcp] [--observe] [--debug]\n"+
 		"  statusline title [--agent NAME] [--debug]\n"+
 		"  statusline --version\n\n"+
 		"agent: auto(default) | codebuddy | antigravity | claude | generic\n"+
@@ -100,10 +99,11 @@ func runBar(args []string) int {
 	width := fs.Int("width", 0, "override the terminal width (debugging)")
 	mcp := fs.Bool("mcp", false, "show the number of enabled MCP servers")
 	var observeSpec observeFlag
-	fs.Var(&observeSpec, "observe", "publish observation records: --observe (every supported agent) or --observe=cb,agy")
-	// Deprecated spellings: kept so an existing host command keeps working.
-	observeAgy := fs.Bool("observe-agy", false, "deprecated: same as --observe=agy")
-	observeCB := fs.Bool("observe-cb", false, "deprecated: same as --observe=cb")
+	fs.Var(&observeSpec, "observe", "publish observation records for this agent (no value needed)")
+	// Deprecated spellings, kept so a host command written before this switch
+	// existed keeps working instead of exiting 2 and blanking the line.
+	observeAgy := fs.Bool("observe-agy", false, "deprecated: same as --observe")
+	observeCB := fs.Bool("observe-cb", false, "deprecated: same as --observe")
 	verbose := fs.Bool("debug", false, "dump the parsed payload to stderr")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -111,11 +111,8 @@ func runBar(args []string) int {
 	raw, _ := io.ReadAll(os.Stdin)
 	start := time.Now()
 	spec := string(observeSpec)
-	if *observeAgy {
-		spec = observe.Merge(spec, "agy")
-	}
-	if *observeCB {
-		spec = observe.Merge(spec, "cb")
+	if *observeAgy || *observeCB {
+		spec = "1"
 	}
 	res := app.BarWithOptions(raw, *name, app.BarOptions{
 		WidthOverride: *width,
