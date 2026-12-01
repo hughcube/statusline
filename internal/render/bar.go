@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
+	"github.com/hughcube/statusline/internal/localtime"
 )
 
 // Git carries the repository segment data; layout is the renderer's job.
@@ -511,13 +512,13 @@ func quotaSeg(quotas []agent.Quota, lvl int) string {
 		if q.Used5 >= 0 {
 			p5 = fmt.Sprintf("%d%%", q.Used5)
 			if lvl <= 2 && !q.Reset5.IsZero() {
-				p5 += "(" + q.Reset5.Format("15:04") + ")"
+				p5 += "(" + localtime.Format(q.Reset5, "15:04") + ")"
 			}
 		}
 		if q.Used7 >= 0 && lvl <= 3 {
 			p7 = fmt.Sprintf("%d%%", q.Used7)
 			if lvl <= 2 && !q.Reset7.IsZero() {
-				p7 += "(" + q.Reset7.Format("02 15:04") + ")"
+				p7 += "(" + localtime.Format(q.Reset7, "02 15:04") + ")"
 			}
 		}
 		seg := p5
