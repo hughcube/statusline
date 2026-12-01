@@ -304,3 +304,29 @@ func mustGlob(t *testing.T, dir string) []string {
 	}
 	return entries
 }
+
+// TestBarWithOptionsStartsItsOwnBudget reproduces the CI failure that the move
+// of budget.Frame() into BarWithOptions fixed: on a slow runner the gap between
+// process start and the call could exceed the budget, and the observation write
+// was silently skipped.
+func TestBarWithOptionsStartsItsOwnBudget(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv("AI_CACHE_HOME", cacheDir)
+	t.Setenv("STATUSLINE_TESTING", "")
+	t.Setenv("STATUSLINE_OBSERVE", "")
+	t.Setenv("STATUSLINE_OBSERVE_CB", "")
+	t.Setenv("STATUSLINE_BILLING_TTL", "3600")
+	t.Setenv("STATUSLINE_BUDGET_MS", "") // 默认 400ms
+	t.Setenv("CODEBUDDY_AUTH_TOKEN", fakeJWT(map[string]string{"sub": "u-slow", "nickname": "测试"}))
+	seedCreditsCache(t, 50, nil)
+
+	// 故意拖过预算窗口，模拟慢 runner 上「进程启动到渲染之间」的空档。
+	time.Sleep(500 * time.Millisecond)
+
+	BarWithOptions([]byte(cbStatusPayload), "auto", BarOptions{WidthOverride: 120, Observe: "1"})
+
+	path := observe.CodeBuddyObservationPath(CacheDir(), "u-slow")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("每一帧必须重新开始计时，慢 runner 上也不能因为进程启动早而丢掉观测: %v", err)
+	}
+}
