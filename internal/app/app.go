@@ -35,6 +35,7 @@ type BarOptions struct {
 	WidthOverride int
 	MCPEnabled    bool
 	ObserveAgy    bool
+	ObserveCB     bool
 }
 
 // Bar renders the two status lines without the MCP segment. widthOverride >
@@ -85,10 +86,6 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 		return cacheDir
 	}
 
-	if a.Name() == "antigravity" && observe.Enabled(opts.ObserveAgy) {
-		observe.RecordAntigravity(getCacheDir(), p, time.Now())
-	}
-
 	var git render.Git
 	if root, native := gitstats.Locate(f.Dir); root != "" {
 		st := gitstats.Load(getCacheDir(), root, native, os.Getenv("STATUSLINE_TESTING") == "1")
@@ -97,10 +94,22 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 
 	// The balance is a cache read only; a miss or an expired entry schedules a
 	// detached worker and this frame renders the previous value immediately.
+	//
+	// The credential is resolved once and reused for both the balance and the
+	// observation identity, so a record can never be attributed to a different
+	// account than the number it carries. It is resolved at all only when one of
+	// the two consumers is enabled.
+	billingOn := !billing.Disabled()
+	observeCB := a.Name() == "codebuddy" && observe.EnabledFor("codebuddy", opts.ObserveCB)
 	var bstate billing.State
+	var cred agent.BillingSource
+	haveSrc := false
 	bill := render.Billing{}
-	if !billing.Disabled() && len(billing.SourcesFor(a.Name())) > 0 {
-		bstate = billing.Load(getCacheDir(), a.Name())
+	if billingOn || observeCB {
+		cred, haveSrc = billing.PickSource(a.Name())
+	}
+	if billingOn && haveSrc {
+		bstate = billing.LoadSource(getCacheDir(), a.Name(), cred)
 		bill = render.Billing{
 			Label:    bstate.Label,
 			Text:     bstate.Amount,
@@ -110,8 +119,22 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 		}
 	}
 
+	// Render before the side channel runs. The observation may spend a
+	// millisecond on a temp file and a rename, and the host is timing this frame;
+	// nothing it writes may sit between the payload and the output.
+	output := render.BuildWith(f, a.Name(), probeW, git, bill)
+
+	if a.Name() == "antigravity" && observe.EnabledFor("antigravity", opts.ObserveAgy) {
+		observe.RecordAntigravity(getCacheDir(), p, time.Now())
+	}
+	if observeCB && haveSrc {
+		now := time.Now()
+		observe.RecordCodeBuddy(getCacheDir(), observe.CodeBuddyIdentity{UID: cred.UID, Account: cred.Account},
+			p, creditsSnap(bstate, now), now)
+	}
+
 	return BarResult{
-		Output:    render.BuildWith(f, a.Name(), probeW, git, bill),
+		Output:    output,
 		Agent:     a.Name(),
 		ProbeW:    probeW,
 		WidthFrom: src,
@@ -159,6 +182,31 @@ func jsonWidth(p *agent.Payload, name string) int64 {
 	return w
 }
 
+// creditsSnap turns the cached balance into the observation schema.
+//
+// It only publishes a number the bar itself would draw, which gives three
+// guards for free:
+//   - no fetch has succeeded yet (FetchedAt zero) -> nothing to publish;
+//   - the cached payload did not parse (Amount empty) -> the bar draws nothing,
+//     so a "0 credits" file would be a lie no other frame ever showed;
+//   - a different provider -> not our schema.
+func creditsSnap(st billing.State, now time.Time) *observe.CreditsSnap {
+	if st.Provider != billing.ProviderCodeBuddy || st.FetchedAt.IsZero() || st.Amount == "" {
+		return nil
+	}
+	snap := &observe.CreditsSnap{
+		Total:       st.AmountValue,
+		Expiring24h: st.ExpiringValue,
+		FetchedAt:   st.FetchedAt.UTC().Format(time.RFC3339),
+		Stale:       st.Stale,
+		Error:       st.Err,
+	}
+	for _, e := range billing.ExpiryDays(st.Schedule, now) {
+		snap.Expiries = append(snap.Expiries, observe.ExpiryDay{Date: e.Day, Amount: e.Amount})
+	}
+	return snap
+}
+
 // CacheDir returns the shared cache directory (AI_CACHE_HOME wins), matching
 // the shell implementation. Directory creation is deferred to cache writers
 // so read-only frames avoid redundant filesystem metadata calls.
@@ -170,6 +218,13 @@ func CacheDir() string {
 			home = os.Getenv("USERPROFILE")
 		}
 		root = filepath.Join(pathx.Native(home), ".cache")
+	}
+	// A relative AI_CACHE_HOME would otherwise resolve against this process's
+	// working directory (the project being edited), while the launcher and the
+	// hub resolve it against theirs. Absolute here keeps every side channel on
+	// one directory no matter who started the frame.
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
 	}
 	return filepath.Join(root, "statusline")
 }

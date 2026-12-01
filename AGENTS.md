@@ -115,7 +115,9 @@ the renderer failed.
 
 ## Billing cache (DeepSeek)
 
-Only Claude Code implements `agent.Billable` today. The balance is discovered
+Claude Code (DeepSeek balance) and CodeBuddy (WorkBuddy credits) implement
+`agent.Billable`; the section below describes the DeepSeek shape, and the credits
+shape is documented under the observation channel. The balance is discovered
 only when `ANTHROPIC_BASE_URL` is the **official** host
 (`https://api.deepseek.com`); a relay token is never sent to DeepSeek.
 
@@ -167,6 +169,80 @@ When the payload carries no session id the shard falls back to the process id.
 Only `-tags diag` builds write anything; the release binary contains no capture
 code at all.
 
+## Observation channel (opt-in)
+
+statusline can publish the numbers it has already computed into its own cache, so
+an external hub (`agy-hub`, `ai-codebuddy`) reads them instead of repeating an
+API probe. It is a one-way side channel: a frame only reads the previous record to
+decide whether a new one is worth a write, and these files never influence what
+the bar renders.
+
+```
+<cache>/statusline/observations/antigravity/<email>.json
+<cache>/statusline/observations/codebuddy/<key>.json
+```
+
+| Agent | Flag | Environment switch | Written when |
+| :--- | :--- | :--- | :--- |
+| antigravity | `--observe-agy` | `STATUSLINE_OBSERVE_AGY=1` | the payload carries `quota` |
+| codebuddy | `--observe-cb` | `STATUSLINE_OBSERVE_CB=1` | the frame has an attributable uid plus credits or `rate_limits` |
+
+- Off by default. `STATUSLINE_TESTING=1` always suppresses it, and the flag wins
+  over the environment switch.
+- **Launchers must use the environment switch, never the flag.** An older binary
+  does not know `--observe-cb`, and a failed `flag.Parse` exits 2, which blanks the
+  whole status line; an unknown environment variable is simply ignored.
+- Throttled per file: at most one write every 5 s, a heartbeat every 60 s even
+  when nothing changed, and an immediate write once a number actually moves.
+  Every write is atomic (temp file + rename in the same directory).
+- The file name is a storage detail (the uid when it is a plain token, otherwise
+  `u-<sha256:16>`). Consumers scan the directory and index by the `uid` (or
+  `email`) field, never by file name.
+
+### Clock contract
+
+Two timestamps answer two different questions, and mixing them up makes a
+consumer present an hours-old number as "just fetched".
+
+| Field | Means | Use it for |
+| :--- | :--- | :--- |
+| `captured_at` | when this record was produced | record age, staleness windows, retention |
+| `credits.fetched_at` | when the credit numbers were fetched | deciding whether this observation beats a cache entry |
+
+`credits.stale: true` marks the last good numbers after a failed refresh, so a
+consumer must fall back. A missing `stale` key means false.
+
+### Record schema (codebuddy)
+
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `captured_at` | RFC3339 UTC | frame time, see the clock contract |
+| `source` | string | always `statusline`; ignore anything else |
+| `uid` | string | the join key |
+| `account` | string | display name; a phone number is already masked |
+| `version`, `model` | string / object | display metadata only |
+| `credits.total` | number | credit balance, clamped to 1e9 |
+| `credits.expiring_24h` | number | amount lapsing within 24 h |
+| `credits.fetched_at` | RFC3339 UTC | fetch time |
+| `credits.stale` | bool | last good value after a failure |
+| `credits.error` | string | non-empty means these numbers are not a balance |
+| `credits.expiries` | array | `[{date: "YYYY-MM-DD", amount}]`, sorted; see below |
+| `quota.five_hour` / `quota.seven_day` | object | `{used_percentage, resets_at}` when the host reports it |
+
+Present-but-empty is meaningful: when `credits` exists, `credits.expiries` is
+always an array, and `[]` means "no schedule", never "not reported". A consumer
+must not fall back to an older schedule of its own. The antigravity record keeps
+the host's raw `quota` buckets instead, plus a computed `reset_time`.
+
+Three details consumers trip over:
+
+- A codebuddy record exists **only** when the frame can name its account (a
+  `CODEBUDDY_AUTH_TOKEN` whose JWT carries a `sub`). No token, no file, and a
+  missing file never means "balance is 0".
+- `expiries[].date` is a **local calendar day**, while every timestamp in the
+  record is UTC.
+- `expiring_24h` is a rolling 24-hour window, so it is not the sum of today's
+  `expiries` entry: both numbers are right, they answer different questions.
 ## Testing and re-baselining
 
 ```bash
