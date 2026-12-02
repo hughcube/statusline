@@ -24,7 +24,11 @@ import (
 // copying that overflow, so parity is expected to differ until the legacy
 // oracle is retired.
 var knownDivergences = map[string]string{
-	"p_wt/80": "legacy drew 77 columns into a 76 column container",
+	"p_wt/80":    "legacy drew 77 columns into a 76 column container",
+	"p_agy4/80":  "legacy prints G4 where the renderer prints Argon (renamed in v1.3.13)",
+	"p_agy4/120": "legacy prints G4 where the renderer prints Argon (renamed in v1.3.13)",
+	"p_agy4/157": "legacy prints G4 where the renderer prints Argon (renamed in v1.3.13)",
+	"p_agy4/200": "legacy prints G4 where the renderer prints Argon (renamed in v1.3.13)",
 }
 
 func TestParityWithLegacy(t *testing.T) {
