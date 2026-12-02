@@ -85,8 +85,7 @@ const cbStatusPayload = `{
 func TestBarWithOptionsObserveCodeBuddyDefaultOffAndOptIn(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv("AI_CACHE_HOME", cacheDir)
-	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE_CB", "")
+	clearObserveEnv(t)
 	t.Setenv("STATUSLINE_BILLING_TTL", "3600")
 	t.Setenv("CODEBUDDY_AUTH_TOKEN", fakeJWT(map[string]string{"sub": "u-4242", "nickname": "18200001234"}))
 
@@ -148,10 +147,10 @@ func TestBarWithOptionsObserveCodeBuddyDefaultOffAndOptIn(t *testing.T) {
 	if err := os.Remove(obsPath); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("STATUSLINE_OBSERVE_CB", "1")
+	t.Setenv("STATUSLINE_OBSERVE", "1")
 	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120})
 	if _, err := os.Stat(obsPath); err != nil {
-		t.Fatalf("STATUSLINE_OBSERVE_CB=1 应能打开观测: %v", err)
+		t.Fatalf("STATUSLINE_OBSERVE=1 应能打开观测: %v", err)
 	}
 
 	// 别的 agent 即使打开开关也不该生成 codebuddy 观测。
@@ -168,8 +167,7 @@ func TestBarWithOptionsObserveCodeBuddyDefaultOffAndOptIn(t *testing.T) {
 func TestBarWithOptionsObserveCodeBuddySilentWithoutCredential(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv("AI_CACHE_HOME", cacheDir)
-	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE_CB", "")
+	clearObserveEnv(t)
 	t.Setenv("STATUSLINE_BILLING", "off")
 	t.Setenv("CODEBUDDY_AUTH_TOKEN", "")
 
@@ -239,8 +237,7 @@ func writeBillingEntry(t *testing.T, body string) {
 func TestBarWithOptionsObserveCodeBuddyRespectsTestingAndAgentGate(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv("AI_CACHE_HOME", cacheDir)
-	t.Setenv("STATUSLINE_OBSERVE_CB", "")
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
+	clearObserveEnv(t)
 	t.Setenv("STATUSLINE_BILLING_TTL", "3600")
 	t.Setenv("CODEBUDDY_AUTH_TOKEN", fakeJWT(map[string]string{"sub": "u-7777", "nickname": "测试"}))
 	seedCreditsCache(t, 100, nil)
@@ -259,22 +256,22 @@ func TestBarWithOptionsObserveCodeBuddyRespectsTestingAndAgentGate(t *testing.T)
 		t.Fatal("STATUSLINE_TESTING=1 时不得写观测")
 	}
 
-	// 2) 旧的分 agent 环境变量现在等价于"打开"（开关属于宿主命令，不区分 agent）
+	// 2) 环境变量同样能打开（launcher 用它的场景）
 	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE_CB", "1")
+	t.Setenv("STATUSLINE_OBSERVE", "1")
 	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120})
 	if !has() {
-		t.Fatal("STATUSLINE_OBSERVE_CB 仍必须打开观测")
+		t.Fatal("STATUSLINE_OBSERVE=1 必须打开观测")
 	}
 	for _, f := range mustGlob(t, obsDir) {
 		if err := os.Remove(f); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("STATUSLINE_OBSERVE_CB", "")
+	t.Setenv("STATUSLINE_OBSERVE", "")
 
 	// 3) 对照：flag 仍然有效
-	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, Observe: "cb"})
+	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 120, Observe: "1"})
 	if !has() {
 		t.Fatal("flag 应能打开观测")
 	}
@@ -312,9 +309,7 @@ func mustGlob(t *testing.T, dir string) []string {
 func TestBarWithOptionsStartsItsOwnBudget(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv("AI_CACHE_HOME", cacheDir)
-	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE", "")
-	t.Setenv("STATUSLINE_OBSERVE_CB", "")
+	clearObserveEnv(t)
 	t.Setenv("STATUSLINE_BILLING_TTL", "3600")
 	t.Setenv("STATUSLINE_BUDGET_MS", "") // 默认 400ms
 	t.Setenv("CODEBUDDY_AUTH_TOKEN", fakeJWT(map[string]string{"sub": "u-slow", "nickname": "测试"}))

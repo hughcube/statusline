@@ -44,8 +44,7 @@ func TestBarWithSharesTitleCacheForUUIDSession(t *testing.T) {
 func TestBarWithOptionsObserveAgyDefaultOffAndOptIn(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv("AI_CACHE_HOME", cacheDir)
-	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
+	clearObserveEnv(t)
 
 	payload := []byte(`{
 		"product": "antigravity",
@@ -70,16 +69,16 @@ func TestBarWithOptionsObserveAgyDefaultOffAndOptIn(t *testing.T) {
 	}
 
 	// Enabled via flag -> file must be created.
-	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 140, Observe: "agy"})
+	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 140, Observe: "1"})
 	if _, err := os.Stat(obsPath); err != nil {
 		t.Fatalf("expected observation file to exist when ObserveAgy=true: %v", err)
 	}
 
 	// Remove and verify env var enables it too.
 	_ = os.Remove(obsPath)
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "1")
+	t.Setenv("STATUSLINE_OBSERVE", "1")
 	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 140})
 	if _, err := os.Stat(obsPath); err != nil {
-		t.Fatalf("expected observation file to exist when STATUSLINE_OBSERVE_AGY=1: %v", err)
+		t.Fatalf("expected observation file to exist when STATUSLINE_OBSERVE=1: %v", err)
 	}
 }

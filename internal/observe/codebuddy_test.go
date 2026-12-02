@@ -53,13 +53,10 @@ func readObsFile(t *testing.T, path string) CodeBuddyObs {
 }
 
 func TestEnabledSwitch(t *testing.T) {
-	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE", "")
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
-	t.Setenv("STATUSLINE_OBSERVE_CB", "")
+	clearObserveEnv(t)
 
-	// 打开：裸开关、常见真值，以及上一版遗留的 --observe=cb/agy 写法
-	for _, v := range []string{"1", "true", "YES", "on", "all", "cb", "agy", "cb,agy", "whatever"} {
+	// 打开：裸开关与常见真值；不认识的取值也算开，免得启动器一个笔误就静默关掉
+	for _, v := range []string{"1", "true", "YES", "on", "whatever"} {
 		if !Enabled(v) {
 			t.Errorf("Enabled(%q) = false, want true", v)
 		}
@@ -73,10 +70,7 @@ func TestEnabledSwitch(t *testing.T) {
 }
 
 func TestEnabledEnvironmentSources(t *testing.T) {
-	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE", "")
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
-	t.Setenv("STATUSLINE_OBSERVE_CB", "")
+	clearObserveEnv(t)
 
 	t.Setenv("STATUSLINE_OBSERVE", "1")
 	if !Enabled("") {
@@ -85,17 +79,6 @@ func TestEnabledEnvironmentSources(t *testing.T) {
 	t.Setenv("STATUSLINE_OBSERVE", "0")
 	if Enabled("") {
 		t.Fatal("STATUSLINE_OBSERVE=0 不应打开观测")
-	}
-
-	// 旧的分 agent 变量现在只当"开"用：开关本来就属于某一个宿主命令
-	t.Setenv("STATUSLINE_OBSERVE_CB", "1")
-	if !Enabled("") {
-		t.Fatal("STATUSLINE_OBSERVE_CB 仍必须生效")
-	}
-	t.Setenv("STATUSLINE_OBSERVE_CB", "")
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "on")
-	if !Enabled("") {
-		t.Fatal("STATUSLINE_OBSERVE_AGY 仍必须生效")
 	}
 
 	// 测试模式压倒一切

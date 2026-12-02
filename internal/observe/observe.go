@@ -3,10 +3,10 @@
 // (such as agy-hub or ai-codebuddy) can consume live data without coupling to
 // statusline's private cache schemas or performing extra API probes.
 //
-// Recording is strictly opt-in (disabled by default) and enabled per agent by
-// its own command-line flag or environment switch. Every record is written
-// atomically, throttled per agent, and never contains a credential: only
-// identity, usage numbers and display metadata leave a frame.
+// Recording is strictly opt-in (disabled by default) and enabled by one switch
+// (--observe or STATUSLINE_OBSERVE) for whichever host invoked us. Every record
+// is written atomically, throttled per agent, and never contains a credential:
+// only identity, usage numbers and display metadata leave a frame.
 //
 // Layout: <cacheDir>/observations/<agent>/<identity>.json
 //
@@ -26,36 +26,26 @@ import (
 	"github.com/hughcube/statusline/internal/agent"
 )
 
-// legacyEnv holds the per-agent switches that shipped before there was a single
-// one. They are read as "on", not as "on for that agent": the switch already
-// belongs to one host command, so naming the agent was never information.
-var legacyEnv = []string{"STATUSLINE_OBSERVE_AGY", "STATUSLINE_OBSERVE_CB"}
-
 // Enabled reports whether this frame should publish an observation record.
 //
-// One switch, no agent names: every host runs its own status-line command, so
-// "which agent" is already decided by who invoked us. Accepted values are the
-// usual truthy spellings; an empty or falsy value turns it off, and anything
-// else counts as on so --observe=cb (the spelling one release used) keeps
-// working instead of aborting the frame.
+// One switch, no aliases: every host runs its own status-line command, so "which
+// agent" is decided by who invoked us, and there is nothing left for a second
+// spelling to express. A non-blank value decides the frame by itself — the falsy
+// spellings turn it off, anything else counts as on so a launcher cannot disable
+// recording with a typo — while an empty value defers to STATUSLINE_OBSERVE.
 //
 // STATUSLINE_TESTING=1 always wins so tests stay deterministic.
 func Enabled(v string) bool {
 	if os.Getenv("STATUSLINE_TESTING") == "1" {
 		return false
 	}
-	if truthy(v) {
-		return true
+	// An explicit value is the frame's decision, so --observe=off beats a
+	// launcher's STATUSLINE_OBSERVE. Without that, the only per-frame override
+	// does nothing on exactly the machines that set the variable.
+	if strings.TrimSpace(v) != "" {
+		return truthy(v)
 	}
-	if truthy(os.Getenv("STATUSLINE_OBSERVE")) {
-		return true
-	}
-	for _, name := range legacyEnv {
-		if truthy(os.Getenv(name)) {
-			return true
-		}
-	}
-	return false
+	return truthy(os.Getenv("STATUSLINE_OBSERVE"))
 }
 
 // truthy reports whether a value means "on". Everything except the explicit

@@ -37,8 +37,9 @@ type BarResult struct {
 type BarOptions struct {
 	WidthOverride int
 	MCPEnabled    bool
-	// Observe switches the observation channel on for this frame (see
-	// observe.Enabled). The agent is whoever invoked us, not a parameter.
+	// Observe is the frame's decision: "" (or blank) defers to STATUSLINE_OBSERVE,
+	// and any other value decides on its own ("off" disables a frame the
+	// environment turned on). The agent is whoever invoked us, not a parameter.
 	Observe string
 }
 
@@ -141,9 +142,10 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 
 	t = mark("billing", t)
 
-	// Render before the side channel runs. The observation may spend a
-	// millisecond on a temp file and a rename, and the host is timing this frame;
-	// nothing it writes may sit between the payload and the output.
+	// Render before the side channel runs, so a slow write can never change the
+	// text the host will show. It can still delay the frame: budget.Allow() below
+	// only decides whether the write starts, not how long a temp file and a rename
+	// take on a cache directory that is on a stalled disk or a dead network share.
 	output := render.BuildWith(f, a.Name(), probeW, git, bill)
 	t = mark("render", t)
 

@@ -11,9 +11,7 @@ import (
 )
 
 func TestEnabledOptInAndTestingGate(t *testing.T) {
-	t.Setenv("STATUSLINE_TESTING", "")
-	t.Setenv("STATUSLINE_OBSERVE", "")
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
+	clearObserveEnv(t)
 
 	if Enabled("") {
 		t.Fatal("默认必须关闭")
@@ -22,12 +20,12 @@ func TestEnabledOptInAndTestingGate(t *testing.T) {
 		t.Fatal("--observe 应打开")
 	}
 	for _, val := range []string{"1", "true", "YES", "on"} {
-		t.Setenv("STATUSLINE_OBSERVE_AGY", val)
+		t.Setenv("STATUSLINE_OBSERVE", val)
 		if !Enabled("") {
-			t.Fatalf("旧环境变量 STATUSLINE_OBSERVE_AGY=%q 仍必须生效", val)
+			t.Fatalf("STATUSLINE_OBSERVE=%q 必须打开观测", val)
 		}
 	}
-	t.Setenv("STATUSLINE_OBSERVE_AGY", "")
+	t.Setenv("STATUSLINE_OBSERVE", "")
 	t.Setenv("STATUSLINE_TESTING", "1")
 	if Enabled("1") {
 		t.Fatal("STATUSLINE_TESTING=1 必须无条件关闭")

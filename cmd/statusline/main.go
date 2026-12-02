@@ -3,7 +3,7 @@
 //
 // Usage:
 //
-//	statusline bar   [--agent codebuddy|antigravity|claude|generic|auto] [--width N] [--debug]
+//	statusline bar   [--agent codebuddy|antigravity|claude|generic|auto] [--width N] [--mcp] [--observe[=off]] [--debug]
 //	statusline title [--agent ...] [--debug]
 //	statusline --version
 //
@@ -84,7 +84,7 @@ func versionString() string {
 
 func usage() {
 	fmt.Fprint(os.Stderr, "statusline — agent status bar / terminal title\n\n"+
-		"  statusline bar   [--agent NAME] [--width N] [--mcp] [--observe] [--debug]\n"+
+		"  statusline bar   [--agent NAME] [--width N] [--mcp] [--observe[=off]] [--debug]\n"+
 		"  statusline title [--agent NAME] [--debug]\n"+
 		"  statusline --version\n\n"+
 		"agent: auto(default) | codebuddy | antigravity | claude | generic\n"+
@@ -98,20 +98,15 @@ func runBar(args []string) int {
 	mcp := fs.Bool("mcp", false, "show the number of enabled MCP servers")
 	var observeSpec observeFlag
 	fs.Var(&observeSpec, "observe", "publish observation records for this agent (no value needed)")
-	// Deprecated spellings, kept so a host command written before this switch
-	// existed keeps working instead of exiting 2 and blanking the line.
-	observeAgy := fs.Bool("observe-agy", false, "deprecated: same as --observe")
-	observeCB := fs.Bool("observe-cb", false, "deprecated: same as --observe")
 	verbose := fs.Bool("debug", false, "dump the parsed payload to stderr")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	raw, _ := io.ReadAll(os.Stdin)
 	start := time.Now()
+	// Empty means "no flag given", so the decision stays with STATUSLINE_OBSERVE;
+	// any value is this frame's decision, which is what makes --observe=off work.
 	spec := string(observeSpec)
-	if *observeAgy || *observeCB {
-		spec = "1"
-	}
 	res := app.BarWithOptions(raw, *name, app.BarOptions{
 		WidthOverride: *width,
 		MCPEnabled:    *mcp,
@@ -190,16 +185,20 @@ func sessionOf(f *agent.Fields) string {
 	return f.Session
 }
 
-// observeFlag accepts both the bare form (--observe, meaning every supported
-// agent) and an explicit list (--observe=cb,agy). A plain string flag would
-// reject the bare form, which is the one people type.
+// observeFlag accepts the bare form (--observe) and an optional value. A bool
+// flag would accept the bare form too, but not --observe=off, which is how one
+// frame overrides a launcher's STATUSLINE_OBSERVE without touching its command.
 type observeFlag string
 
 func (o *observeFlag) String() string { return string(*o) }
 
+// Set never leaves the flag empty, so "present" and "non-empty" are the same
+// question: a bare --observe arrives as "true", and --observe= (empty or blank)
+// means the same, because a flag someone typed on purpose should not fall back
+// to the environment. Only an absent flag stays empty and defers to it.
 func (o *observeFlag) Set(v string) error {
 	if strings.TrimSpace(v) == "" {
-		*o = observeFlag("all")
+		*o = observeFlag("true")
 		return nil
 	}
 	*o = observeFlag(v)

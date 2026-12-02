@@ -151,10 +151,19 @@ func resetMemo() {
 	mu.Unlock()
 }
 
+// clearTesting keeps the cache writes these tests depend on: CountCached skips
+// them under STATUSLINE_TESTING=1, and the host exports that variable into every
+// status-line child on a machine that runs the bar.
+func clearTesting(t *testing.T) {
+	t.Helper()
+	t.Setenv("STATUSLINE_TESTING", "")
+}
+
 // TestCountCachedReusesTheRecord pins the contract the status bar relies on: a
 // repeat frame answers from the record without touching the configuration, and
 // an expired record re-reads it.
 func TestCountCachedReusesTheRecord(t *testing.T) {
+	clearTesting(t)
 	home := homeDirFixture(t)
 	dir := filepath.Join(home, "proj")
 	cfg := filepath.Join(home, ".codebuddy", "mcp.json")
@@ -253,6 +262,7 @@ func TestRecordPathInSubdirectory(t *testing.T) {
 }
 
 func TestCountCachedMigratesLegacyRecord(t *testing.T) {
+	clearTesting(t)
 	home := homeDirFixture(t)
 	dir := filepath.Join(home, "proj")
 	cacheDir := t.TempDir()

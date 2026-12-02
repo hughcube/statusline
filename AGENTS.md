@@ -186,18 +186,34 @@ the bar renders.
 | :--- | :--- | :--- |
 | `--observe` | `STATUSLINE_OBSERVE=1` | this agent has an observation channel |
 
-One switch, no agent name: every host runs its own status-line command, so the
-agent is whoever invoked us. `--observe` takes no value;
-`--observe-agy` / `--observe-cb` and
-`STATUSLINE_OBSERVE_AGY` / `STATUSLINE_OBSERVE_CB` are still accepted as plain "on" so a
-host command written before this switch existed neither exits 2 (which would
-blank the line) nor loses recording.
+One switch, no aliases: every host runs its own status-line command, so the agent
+is whoever invoked us. `--observe` needs no value; `STATUSLINE_OBSERVE` is the same
+switch for launchers. A flag that is present decides the frame, so
+`--observe=off` turns one frame off without editing a command — the space form
+(`--observe off`) does the opposite, because a bare bool flag swallows `off` as
+"on".
+
+There is no per-agent spelling. `--observe-agy` / `--observe-cb` and
+`STATUSLINE_OBSERVE_AGY` / `STATUSLINE_OBSERVE_CB` were removed rather than kept
+for compatibility: this repository has exactly one deployment, every host command
+it runs passes `--observe`, and a name that protects nobody is only a second thing
+to keep in sync — it is also why "off by default" used to pass in CI and fail
+here, because a shell exporting one of those names turned recording on. A command
+still passing one of the flags exits 2 and blanks the line; the removed
+environment variables are simply ignored, which is exactly why launchers must not
+depend on them.
 
 - Off by default. `STATUSLINE_TESTING=1` always suppresses it, and the flag wins
   over the environment switch.
-- **Launchers must use the environment switch, never the flag.** An older binary
-  does not know `--observe-cb`, and a failed `flag.Parse` exits 2, which blanks the
-  whole status line; an unknown environment variable is simply ignored.
+- **Which side passes what.** The host command (the three settings files this
+  repository manages) passes `--observe`; a launcher that wraps a CLI injects
+  `STATUSLINE_OBSERVE` and never the flag. An older binary does not know
+  `--observe`, and a failed `flag.Parse` exits 2, which blanks the whole status
+  line; an unknown environment variable is simply ignored.
+- Tests clear **every** name the switch reads (`clearObserveEnv` in both `observe`
+  and `app`). The host exports these variables into every status-line child, so a
+  test that clears only the name it remembered passes in CI and fails on a
+  machine that actually runs the bar.
 - Throttled per file: at most one write every 5 s, a heartbeat every 60 s even
   when nothing changed, and an immediate write once a number actually moves.
   Every write is atomic (temp file + rename in the same directory).
@@ -215,8 +231,10 @@ consumer present an hours-old number as "just fetched".
 | `captured_at` | when this record was produced | record age, staleness windows, retention |
 | `credits.fetched_at` | when the credit numbers were fetched | deciding whether this observation beats a cache entry |
 
-`credits.stale: true` marks the last good numbers after a failed refresh, so a
-consumer must fall back. A missing `stale` key means false.
+`credits.stale: true` marks numbers a consumer must not present as current: the
+last good balance after a failed refresh, or a record that passed 2×TTL without
+being refreshed (that case has an empty `error`). A missing `stale` key means
+false.
 
 ### Frame budget
 
@@ -259,8 +277,8 @@ nothing.
 | `credits.total` | number | credit balance, clamped to 1e9 |
 | `credits.expiring_24h` | number | amount lapsing within 24 h |
 | `credits.fetched_at` | RFC3339 UTC | fetch time |
-| `credits.stale` | bool | last good value after a failure |
-| `credits.error` | string | non-empty means these numbers are not a balance |
+| `credits.stale` | bool | not fresh: last good value after a failed refresh, or a record older than 2×TTL |
+| `credits.error` | string | the last refresh failed; the numbers are the previous good balance, not a new reading |
 | `credits.expiries` | array | `[{date: "YYYY-MM-DD", amount}]`, sorted; see below |
 | `quota.five_hour` / `quota.seven_day` | object | `{used_percentage, resets_at}` when the host reports it |
 
