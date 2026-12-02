@@ -16,6 +16,41 @@ the hosts already point at:
 | Windows | `~/.agents/statusline.exe` | hosts call `~/.agents/statusline`, resolved via `PATHEXT` |
 | macOS / Linux | `~/.agents/statusline` | same command, extension-less file |
 
+## Installing a release (never a local build)
+
+The binary the hosts run must come from a **published release**, not from a
+working copy. A local build carries a version no tag ever named (`v1.4.0+perf1`)
+and cannot be checked against the `SHA256SUMS.txt` the release publishes — so
+"is this machine running what we shipped?" stops being answerable.
+
+```bash
+tag=v1.4.1                        # the release being installed
+dir=$(mktemp -d)
+
+# 1) the currently installed release is the rollback point
+cp ~/.agents/statusline.exe ~/.agents/statusline.exe.release
+sha256sum ~/.agents/statusline.exe.release > ~/.agents/statusline.exe.release.sha256
+
+# 2) the platform artifact plus the checksums the release published
+gh release download "$tag" -p 'statusline-windows-x86_64.exe' -p 'SHA256SUMS.txt' -D "$dir"
+(cd "$dir" && sha256sum -c SHA256SUMS.txt 2>/dev/null | grep statusline-windows-x86_64)
+
+# 3) install, then prove both halves: the tag it claims, the bytes we shipped
+cp "$dir/statusline-windows-x86_64.exe" ~/.agents/statusline.exe
+chmod +x ~/.agents/statusline.exe
+~/.agents/statusline.exe --version       # must print exactly the tag
+```
+
+- `--version` must equal the tag byte for byte. `v1.4.1+diag`, `v1.4.1+perf1` or
+  `v1.4.1-dirty` all mean the file did not come from the release page.
+- Keep `.release` + `.release.sha256` until the new binary has rendered a frame;
+  rollback is `cp ~/.agents/statusline.exe.release ~/.agents/statusline.exe`.
+- The one exception is the `diag` build in "The debug loop": it may replace the
+  binary for a few seconds of capture, and must be restored and checksum-verified
+  before the session ends.
+- Asset names come from `.github/workflows/release.yml`; an asset missing from the
+  release page means the release is incomplete, not that the name changed.
+
 ## Why a special build instead of a runtime switch
 
 The hook runs in a short-lived subprocess whose stderr the host discards, and a
@@ -326,4 +361,6 @@ otherwise the goldens degrade into "matches the current code".
 
 - commit or ship a `diag` binary;
 - leave the deployed binary in diag state (always restore + verify the checksum);
-- "fix" behaviour by editing an agent's settings during a debugging session.
+- "fix" behaviour by editing an agent's settings during a debugging session;
+- install a binary you built locally — the deployed file is the release artifact,
+  or it is a bug (see "Installing a release").
