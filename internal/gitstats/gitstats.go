@@ -323,11 +323,22 @@ func gitDir(root string) string {
 }
 
 // readHead reads .git/HEAD directly instead of spawning git again.
+//
+// The common layout (.git is a directory) costs exactly one open. Resolving a
+// gitfile first would cost an open that is guaranteed to fail on a directory,
+// on every frame, for every repository that is not a worktree — which is
+// almost all of them. The slow path is only entered when that open fails.
 func readHead(root string) string {
-	gd := gitDir(root)
+	gd := filepath.Join(root, ".git")
 	b, err := os.ReadFile(filepath.Join(gd, "HEAD"))
 	if err != nil {
-		return ""
+		gd = gitDir(root)
+		if gd == filepath.Join(root, ".git") {
+			return ""
+		}
+		if b, err = os.ReadFile(filepath.Join(gd, "HEAD")); err != nil {
+			return ""
+		}
 	}
 	s := strings.TrimSpace(string(b))
 	if strings.HasPrefix(s, "ref: refs/heads/") {
@@ -343,16 +354,25 @@ func readHead(root string) string {
 // Above 1000 lines git prints thousands separators ("1,001 insertions"), so the
 // number pattern allows commas and they are stripped afterwards.
 func parseShortstat(s string) (add, del int) {
-	pick := func(re *regexp.Regexp) int {
-		m := re.FindStringSubmatch(s)
-		if m == nil {
-			return 0
-		}
-		return toInt(strings.ReplaceAll(m[1], ",", ""))
-	}
-	add = pick(regexp.MustCompile(`([0-9][0-9,]*)\s+insertion`))
-	del = pick(regexp.MustCompile(`([0-9][0-9,]*)\s+deletion`))
+	add = pickCount(insertionsRe, s)
+	del = pickCount(deletionsRe, s)
 	return
+}
+
+// The two patterns are compiled once: parseShortstat runs in the refresh
+// worker on every frame that sees a dirty tree, and compiling them there spent
+// more time than the match itself.
+var (
+	insertionsRe = regexp.MustCompile(`([0-9][0-9,]*)\s+insertion`)
+	deletionsRe  = regexp.MustCompile(`([0-9][0-9,]*)\s+deletion`)
+)
+
+func pickCount(re *regexp.Regexp, s string) int {
+	m := re.FindStringSubmatch(s)
+	if m == nil {
+		return 0
+	}
+	return toInt(strings.ReplaceAll(m[1], ",", ""))
 }
 
 // toInt converts a digit string, returning 0 on garbage.

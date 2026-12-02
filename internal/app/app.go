@@ -253,8 +253,14 @@ func CacheDir() string {
 	// working directory (the project being edited), while the launcher and the
 	// hub resolve it against theirs. Absolute here keeps every side channel on
 	// one directory no matter who started the frame.
-	if abs, err := filepath.Abs(root); err == nil {
-		root = abs
+	//
+	// IsAbs is a pure string check on Windows, while Abs is a GetFullPathName
+	// syscall: the normal case (AI_CACHE_HOME already absolute, or HOME derived)
+	// skips it, so a frame does not spend a syscall to learn nothing.
+	if !filepath.IsAbs(root) {
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
 	}
 	return filepath.Join(root, "statusline")
 }

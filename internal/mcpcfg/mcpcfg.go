@@ -82,7 +82,13 @@ func Count(kind, dir string) (enabled, total int) {
 // config stats plus the JSONC parses — measured at ~17ms on Windows with a
 // real-time scanner — inside the host's hard 5s status-line budget, for a number
 // that changes about once a month.
-const diskTTL = 5 * time.Second
+//
+// Expiry is not free either: the frame that finds the record stale re-counts
+// and rewrites it (temp file plus rename). At 5s that was one cold count and
+// one write per 5 seconds of rendering, to publish a number that changes when
+// someone edits a config file. 30s keeps an edit visible within half a minute
+// and cuts that work sixfold.
+const diskTTL = 30 * time.Second
 
 // recordVersion makes a future format change detectable instead of silently
 // misreading an old record.
