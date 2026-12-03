@@ -1,10 +1,14 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/hughcube/statusline/internal/budget"
 )
 
 func TestBarWithSharesTitleCacheForUUIDSession(t *testing.T) {
@@ -80,5 +84,75 @@ func TestBarWithOptionsObserveAgyDefaultOffAndOptIn(t *testing.T) {
 	BarWithOptions(payload, "auto", BarOptions{WidthOverride: 140})
 	if _, err := os.Stat(obsPath); err != nil {
 		t.Fatalf("expected observation file to exist when STATUSLINE_OBSERVE=1: %v", err)
+	}
+}
+
+// TestMCPCountSurvivesExhaustedBudget pins what --mcp must do on a slow frame:
+// the segment stays on the line with the last known count instead of vanishing.
+// The old outer gate (opts.MCPEnabled && budget.Allow()) dropped it entirely,
+// which is exactly the frame the user notices.
+func TestMCPCountSurvivesExhaustedBudget(t *testing.T) {
+	cacheDir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("AI_CACHE_HOME", cacheDir)
+	clearObserveEnv(t)
+
+	proj := filepath.Join(home, "proj")
+	if err := os.MkdirAll(filepath.Join(home, ".codebuddy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(home, ".codebuddy", "mcp.json")
+	if err := os.WriteFile(cfg, []byte(`{"mcpServers": {"alpha": {"command": "a"}, "beta": {"command": "b"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"hook_event_name":"Status","session_id":"s1","workspace":{"current_dir":"` + filepath.ToSlash(proj) + `"},"model":{"display_name":"Demo"}}`)
+
+	if res := BarWithOptions(payload, "codebuddy", BarOptions{MCPEnabled: true}); !strings.Contains(res.Output, "MCP×2") {
+		t.Fatalf("first frame must render the MCP segment: %s", res.Output)
+	}
+
+	// Expire the record and delete the config: a recount answers 0, the stale
+	// record still answers 2.
+	records, err := filepath.Glob(filepath.Join(cacheDir, "statusline", "mcp", "mcp-codebuddy-*.json"))
+	if err != nil || len(records) != 1 {
+		t.Fatalf("record files unexpected: %v %v", records, err)
+	}
+	var rec map[string]any
+	raw, err := os.ReadFile(records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		t.Fatal(err)
+	}
+	rec["at"] = float64(time.Now().Add(-2 * time.Hour).UnixMilli())
+	out, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(records[0], out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// A frame that has already spent its budget must keep showing MCP×2.
+	t.Setenv("STATUSLINE_BUDGET_MS", "1")
+	budget.Frame()
+	time.Sleep(5 * time.Millisecond)
+	res := BarWithOptions(payload, "codebuddy", BarOptions{MCPEnabled: true, ContinueBudget: true})
+	if !strings.Contains(res.Output, "MCP×2") {
+		t.Fatalf("MCP segment must survive an exhausted budget: %s", res.Output)
+	}
+
+	// A frame with room recounts to 0 and drops the segment: staleness is bounded.
+	t.Setenv("STATUSLINE_BUDGET_MS", "2000")
+	budget.Frame()
+	res = BarWithOptions(payload, "codebuddy", BarOptions{MCPEnabled: true, ContinueBudget: true})
+	if strings.Contains(res.Output, "MCP") {
+		t.Fatalf("room to recount must clear the segment: %s", res.Output)
 	}
 }

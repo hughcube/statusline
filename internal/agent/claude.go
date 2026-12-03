@@ -24,7 +24,18 @@ func (Claude) Detect(p *Payload) bool {
 	if q, ok := p.Get("quota").(map[string]any); ok && len(q) > 0 {
 		return false
 	}
-	return p.Get("workspace") != nil || p.Get("cwd") != nil || p.Get("model") != nil || p.Get("rate_limits") != nil
+	// Claude Code's status payload always carries a nested workspace object, and
+	// usually its own context window, session cost and rate limits. Requiring at
+	// least one of those keeps the old "anything with a cwd is Claude" rule from
+	// claiming another CLI's hook JSON: codex sends cwd + model + transcript_path
+	// and none of these, and being detected as Claude would route it to the wrong
+	// renderer and to DeepSeek billing it never used.
+	claudeShape := p.Get("workspace") != nil || p.Get("rate_limits") != nil ||
+		p.Get("context_window") != nil || p.Get("cost") != nil
+	if !claudeShape {
+		return false
+	}
+	return p.Get("workspace") != nil || p.Get("cwd") != nil || p.Get("model") != nil
 }
 
 func (Claude) Parse(p *Payload) *Fields {

@@ -41,6 +41,10 @@ type BarOptions struct {
 	// and any other value decides on its own ("off" disables a frame the
 	// environment turned on). The agent is whoever invoked us, not a parameter.
 	Observe string
+	// ContinueBudget says the caller already started the frame clock (main does
+	// it before reading stdin, so the read is charged to this frame). Tests and
+	// the title path leave it false and get a fresh window.
+	ContinueBudget bool
 }
 
 // Bar renders the two status lines without the MCP segment. widthOverride >
@@ -57,11 +61,15 @@ func BarWith(raw []byte, agentName string, widthOverride int, mcpEnabled bool) B
 
 // BarWithOptions renders the two status lines with explicit options.
 func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
-	// The frame's budget starts here: everything the budget gates (MCP count,
-	// git/billing workers, observation writes) happens inside this call, and a
-	// caller that is not main -- a test, the title path -- must get a fresh
-	// window instead of inheriting a timer from process start.
-	budget.Frame()
+	// The frame's budget normally starts here: everything the budget gates (MCP
+	// count, git/billing workers, observation writes) happens inside this call,
+	// and a caller that is not main -- a test, the title path -- must get a fresh
+	// window instead of inheriting a timer from process start. main instead
+	// starts the clock before it reads stdin, because the host times the whole
+	// process and the read belongs to the frame it is timing.
+	if !opts.ContinueBudget {
+		budget.Frame()
+	}
 	stage := map[string]int64{}
 	mark := func(name string, since time.Time) time.Time {
 		now := time.Now()
@@ -73,11 +81,14 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	a := agent.Resolve(agentName, p)
 	f := a.Parse(p)
 	t := mark("parse", t0)
-	if opts.MCPEnabled && budget.Allow() {
-		// CountCached keeps this to a single small file read per frame; the
-		// count path alone was ~17ms of the host's 5s status-line budget, so it
-		// is also the first thing to drop when the frame is already slow.
-		f.MCPEnabled, _ = mcpcfg.CountCached(CacheDir(), a.Name(), f.Dir)
+	if opts.MCPEnabled {
+		// CountCachedBudget keeps this to a single small file read per frame and
+		// only pays for a recount while the frame still has room; a frame that
+		// has none renders the last known count instead. Dropping the segment
+		// entirely (what an outer budget gate used to do) made MCP servers
+		// vanish from the bar on exactly the slow frames, which is worse than a
+		// number that lags by one TTL.
+		f.MCPEnabled, _ = mcpcfg.CountCachedBudget(CacheDir(), a.Name(), f.Dir, budget.Allow)
 	}
 	t = mark("mcp", t)
 

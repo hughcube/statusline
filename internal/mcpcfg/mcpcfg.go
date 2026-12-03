@@ -111,6 +111,21 @@ const cacheSubdir = "mcp"
 // a frame that reads one ~120 byte file instead of stat-ing and parsing the
 // CLI's configuration. An empty cacheDir (tests) degrades to Count.
 func CountCached(cacheDir, kind, dir string) (enabled, total int) {
+	return CountCachedBudget(cacheDir, kind, dir, nil)
+}
+
+// CountCachedBudget is CountCached with a say over the expensive path only.
+//
+// When the record is fresh, allow is never consulted: one small read answers the
+// frame. When it is stale, allow reports whether this frame still has room for
+// the recount (five config stats plus the JSONC parses); a frame that does not
+// gets the previous count instead of no segment at all. The number can therefore
+// lag by up to one TTL on a slow frame, which is invisible on a status bar, while
+// MCP servers never disappear from the line.
+//
+// A missing record still recounts regardless of allow: the first frame of a new
+// project has nothing else to show. allow == nil always recounts.
+func CountCachedBudget(cacheDir, kind, dir string, allow func() bool) (enabled, total int) {
 	if cacheDir == "" || dir == "" {
 		return Count(kind, dir)
 	}
@@ -123,6 +138,9 @@ func CountCached(cacheDir, kind, dir string) (enabled, total int) {
 		}
 	}
 	if ok && time.Since(time.UnixMilli(r.At)) < diskTTL {
+		return r.Enabled, r.Total
+	}
+	if ok && allow != nil && !allow() {
 		return r.Enabled, r.Total
 	}
 	enabled, total = Count(kind, dir)

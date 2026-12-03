@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
@@ -25,6 +24,7 @@ import (
 	"github.com/hughcube/statusline/internal/agent"
 	"github.com/hughcube/statusline/internal/app"
 	"github.com/hughcube/statusline/internal/billing"
+	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/diag"
 	"github.com/hughcube/statusline/internal/gitstats"
 )
@@ -102,7 +102,11 @@ func runBar(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	raw, _ := io.ReadAll(os.Stdin)
+	// The clock starts before the payload is read: the host times the whole
+	// process, so a slow stdin belongs to this frame instead of being invisible
+	// to every budget decision that follows.
+	budget.Frame()
+	raw := readPayload(os.Stdin, budget.ReadDeadline(500*time.Millisecond))
 	start := time.Now()
 	// Empty means "no flag given", so the decision stays with STATUSLINE_OBSERVE;
 	// any value is this frame's decision, which is what makes --observe=off work.
@@ -110,7 +114,9 @@ func runBar(args []string) int {
 	res := app.BarWithOptions(raw, *name, app.BarOptions{
 		WidthOverride: *width,
 		MCPEnabled:    *mcp,
-		Observe:       spec,
+		// main already started the clock, so the frame must not restart it.
+		ContinueBudget: true,
+		Observe:        spec,
 	})
 	if *verbose {
 		dumpDebug(res.Agent, res.ProbeW, string(res.WidthFrom), res.Fields, res.Git, res.Billing)
@@ -143,7 +149,8 @@ func runTitle(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	raw, _ := io.ReadAll(os.Stdin)
+	budget.Frame()
+	raw := readPayload(os.Stdin, budget.ReadDeadline(500*time.Millisecond))
 	start := time.Now()
 	out, resolved, fields := app.Title(raw, *name)
 	if *verbose {

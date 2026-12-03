@@ -298,3 +298,48 @@ func TestCountCachedMigratesLegacyRecord(t *testing.T) {
 		t.Fatalf("new record file not found at %q: %v", newPath, err)
 	}
 }
+
+// TestCountCachedBudgetKeepsStaleRecord pins the contract that keeps the MCP
+// segment on slow frames: an expired record is reused when the frame says it has
+// no room to recount, and is still replaced once the frame has room, so the
+// number can never go permanently stale.
+func TestCountCachedBudgetKeepsStaleRecord(t *testing.T) {
+	clearTesting(t)
+	home := homeDirFixture(t)
+	dir := filepath.Join(home, "proj")
+	cfg := filepath.Join(home, ".codebuddy", "mcp.json")
+	write(t, cfg, `{"mcpServers": {"alpha": {"command": "a"}, "beta": {"command": "b"}}}`)
+	cacheDir := t.TempDir()
+
+	if enabled, _ := CountCachedBudget(cacheDir, "codebuddy", dir, func() bool { return true }); enabled != 2 {
+		t.Fatalf("首帧应重算, enabled=%d", enabled)
+	}
+
+	// 过期记录 + 删掉配置：只有旧记录还记得 2。
+	path := recordPath(cacheDir, "codebuddy", dir)
+	r, ok := readRecord(path)
+	if !ok {
+		t.Fatal("记录缺失")
+	}
+	r.At = time.Now().Add(-2 * diskTTL).UnixMilli()
+	b, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cfg); err != nil {
+		t.Fatal(err)
+	}
+	resetMemo()
+
+	if enabled, _ := CountCachedBudget(cacheDir, "codebuddy", dir, func() bool { return false }); enabled != 2 {
+		t.Fatalf("预算不足时应沿用旧值, enabled=%d", enabled)
+	}
+
+	resetMemo()
+	if enabled, _ := CountCachedBudget(cacheDir, "codebuddy", dir, func() bool { return true }); enabled != 0 {
+		t.Fatalf("预算充足时必须重算, enabled=%d", enabled)
+	}
+}

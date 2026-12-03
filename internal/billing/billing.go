@@ -291,7 +291,7 @@ func LoadSource(cacheDir, agentName string, src agent.BillingSource) State {
 	e := readEntry(path)
 	now := time.Now()
 	if shouldRefresh(e, now, ttl) && acquireLock(path) {
-		if budget.AllowSpawn() {
+		if budget.AllowSpawn(0) {
 			spawnWorker(agentName, path)
 		} else {
 			// The frame is already over budget (or already started a worker):

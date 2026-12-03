@@ -157,7 +157,7 @@ func Load(cacheDir, root, native string, sync bool) Stats {
 	// Only one frame may own the refresh: without this, a stale cache at 3-5 fps
 	// spawns a git process per frame until the worker writes the result.
 	if acquireLock(path) {
-		if budget.AllowSpawn() {
+		if budget.AllowSpawn(0) {
 			refreshAsync(path, native)
 		} else {
 			// Over budget (or a worker already started this frame): release the

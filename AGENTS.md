@@ -278,11 +278,19 @@ The host drops a frame that takes too long, so optional work is skippable:
 | Knob | Meaning |
 | :--- | :--- |
 | `STATUSLINE_BUDGET_MS` | wall-clock budget for one frame (default 400 ms, invalid values fall back) |
+| `STATUSLINE_HOST_LIMIT_MS` | wall clock the host gives one frame before it drops the line (default 5000 ms; that is CodeBuddy's own timeout, measured from its log) |
 | `stage` in a diag capture | per-stage milliseconds: `parse / mcp / git / billing / render / observe` |
 
 Past the budget the frame still renders, but MCP counting, observation writes and
 worker spawns are skipped; a denied spawn releases its lock so the next frame
-retries immediately. At most one detached worker starts per frame, and on Windows
+retries immediately. The payload read is the exception: it is bounded by
+`min(remaining budget, 500 ms)` (floor 50 ms) instead of hanging forever on a pipe
+the host never closes. MCP counting is not skipped outright either — an expired
+record is reused when the frame has no room to recount, so the segment never
+disappears from the line. A worker start is additionally charged the platform's
+process-creation cost (900 ms on Windows, 100 ms elsewhere) against
+`STATUSLINE_HOST_LIMIT_MS`, so a frame already seconds into the host's window
+never adds another ~1 s process. At most one detached worker starts per frame, and on Windows
 it runs below normal priority so a big `git status` cannot preempt the frame that
 started it. A missing line therefore names its own stage in the capture instead of
 costing another investigation.

@@ -208,3 +208,23 @@ func TestClaudeTokensFallbackAndThinking(t *testing.T) {
 		t.Fatalf("Fast = false, want true")
 	}
 }
+
+// TestClaudeDetectRejectsForeignPayload pins the routing bug that kept any
+// payload with a cwd from falling through: codex 的 hook stdin JSON 带 cwd、model
+// 和 transcript_path，但没有 workspace / context_window / cost / rate_limits。
+// 旧规则会把它判成 claude，于是渲染口径与 DeepSeek 计费全部错位。
+func TestClaudeDetectRejectsForeignPayload(t *testing.T) {
+	payload := []byte(`{
+		"session_id": "s1",
+		"turn_id": "t1",
+		"transcript_path": "/home/u/.codex/sessions/r.jsonl",
+		"cwd": "/repo",
+		"hook_event_name": "PreToolUse",
+		"model": "gpt-5.1-codex",
+		"permission_mode": "default",
+		"tool_name": "shell"
+	}`)
+	if a := Detect(Parse(payload)); a.Name() == "claude" {
+		t.Fatalf("codex hook payload 不得被判成 claude, got %s", a.Name())
+	}
+}
