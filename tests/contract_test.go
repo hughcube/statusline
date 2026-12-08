@@ -284,3 +284,9 @@ func TestContractLongEmailAndWeeklyReset(t *testing.T) {
 	outWide := renderBar(t, makePayload(160), 160)
 	assertParts(t, outWide, "kakuturichennakrishna@gmail.com(Pro)", "("+w7Time+")")
 }
+
+func TestContractPlanTrialSuffix(t *testing.T) {
+	out := renderBar(t, `{"product":"antigravity","model":{"display_name":"Gemini 4 Hydrogen (High)"},"version":"1.5.25","email":"nileshbhaikhunti@gmail.com","plan_tier":"Google AI Pro · Trial","terminal_width":150}`, 150)
+	assertParts(t, out, "nileshbhaikhunti@gmail.com(ProT)")
+	assertNotParts(t, out, "Google AI Pro", "Trial")
+}
