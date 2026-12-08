@@ -90,7 +90,46 @@ func Account(f *agent.Fields) string {
 }
 
 // PlanName shortens known plan names; unknown tiers are shown verbatim.
+// A " · Trial" suffix is collapsed to "T" (e.g. "Google AI Pro · Trial" -> "ProT",
+// "Google AI Ultra 5x · Trial" -> "UltraT 5x").
 func PlanName(tier string) string {
+	if base, rest, ok := strings.Cut(tier, "·"); ok {
+		b := shortPlan(strings.TrimSpace(base))
+		r := strings.TrimSpace(rest)
+		switch {
+		case r == "":
+			return b
+		case strings.EqualFold(r, "Trial"):
+			return appendTrial(b)
+		case b == "":
+			return r
+		default:
+			return b + "·" + r
+		}
+	}
+	return shortPlan(tier)
+}
+
+func appendTrial(plan string) string {
+	if head, tail, ok := strings.Cut(plan, " "); ok && isMultiplier(tail) {
+		return head + "T " + tail
+	}
+	return plan + "T"
+}
+
+func isMultiplier(s string) bool {
+	if len(s) < 2 || s[len(s)-1] != 'x' {
+		return false
+	}
+	for i := 0; i < len(s)-1; i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func shortPlan(tier string) string {
 	switch tier {
 	case "Google AI Pro":
 		return "Pro"
