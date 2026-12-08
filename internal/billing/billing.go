@@ -12,15 +12,12 @@
 package billing
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -632,34 +629,16 @@ type balanceResponse struct {
 	} `json:"balance_infos"`
 }
 
-var httpClient = &http.Client{
-	Timeout: requestTimeout,
-	// A redirect is never expected; refusing it guarantees the bearer token is
-	// only sent to the URL we constructed.
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
-}
-
 func fetchDeepSeek(ctx context.Context, endpoint, token string) (balance, json.RawMessage, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	code, b, err := doRequest(ctx, "GET", endpoint, map[string]string{
+		"Authorization": "Bearer " + token,
+		"Accept":        "application/json",
+	}, nil)
 	if err != nil {
 		return balance{}, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return balance{}, nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return balance{}, nil, fmt.Errorf("http %d", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	if err != nil {
-		return balance{}, nil, err
+	if code != 200 {
+		return balance{}, nil, fmt.Errorf("http %d", code)
 	}
 	bal, ok := parseBalance(b)
 	if !ok {
@@ -710,24 +689,19 @@ type credits struct {
 // postJSON performs one POST with the billing gateway headers. The gateway
 // answers 403 to a default client user agent, hence the explicit one.
 func postJSON(ctx context.Context, endpoint, token string, body []byte) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	code, b, err := doRequest(ctx, "POST", endpoint, map[string]string{
+		"Authorization": "Bearer " + token,
+		"Content-Type":  "application/json",
+		"Accept":        "application/json",
+		"User-Agent":    creditsUserAgent,
+	}, body)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", creditsUserAgent)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, err
+	if code != 200 {
+		return nil, fmt.Errorf("http %d", code)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("http %d", resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	return b, nil
 }
 
 // creditsSummaryBody is the subset of the summary response the bar needs.

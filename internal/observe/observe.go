@@ -17,10 +17,10 @@ package observe
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
@@ -94,18 +94,24 @@ func extractModel(p *agent.Payload) *ModelInfo {
 // record or the new one, never a half-written file. Failures are silent by
 // design — the status bar must render whatever happens to the side channel.
 func writeAtomicJSON(path string, v any) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return
-	}
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return
 	}
 	data = append(data, 0x0a) // trailing newline, like the other cache writers
+	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp.*")
 	if err != nil {
-		return
+		if !errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if os.MkdirAll(dir, 0o755) != nil {
+			return
+		}
+		tmp, err = os.CreateTemp(dir, filepath.Base(path)+".tmp.*")
+		if err != nil {
+			return
+		}
 	}
 	tmpName := tmp.Name()
 	cleanup := true
@@ -142,11 +148,9 @@ const (
 	pruneInterval = time.Hour
 )
 
-// pruneState remembers when each observation directory was last swept.
-var pruneState = struct {
-	mu   sync.Mutex
-	last map[string]time.Time
-}{last: map[string]time.Time{}}
+// pruneMarker records the last sweep time in the directory itself so short-lived
+// frame processes share the 1-hour throttle instead of scanning on every write.
+const pruneMarker = ".prune"
 
 // pruneDir removes leftovers that no frame will ever need again:
 //
@@ -156,13 +160,15 @@ var pruneState = struct {
 // It is called from the write path, which is itself throttled, and does its own
 // directory scan at most once per hour, so a fast frame never pays for it.
 func pruneDir(dir string, now time.Time) {
-	pruneState.mu.Lock()
-	if last, ok := pruneState.last[dir]; ok && now.Sub(last) < pruneInterval {
-		pruneState.mu.Unlock()
-		return
+	marker := filepath.Join(dir, pruneMarker)
+	if fi, err := os.Stat(marker); err == nil {
+		if elapsed := now.Sub(fi.ModTime()); elapsed >= 0 && elapsed < pruneInterval {
+			return
+		}
 	}
-	pruneState.last[dir] = now
-	pruneState.mu.Unlock()
+	if os.WriteFile(marker, []byte(`{"source":"prune"}`+"\n"), 0o644) == nil {
+		_ = os.Chtimes(marker, now, now)
+	}
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {

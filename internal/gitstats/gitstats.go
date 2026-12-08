@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -351,28 +350,20 @@ func readHead(root string) string {
 }
 
 // parseShortstat parses "3 files changed, 12 insertions(+), 4 deletions(-)".
-// Above 1000 lines git prints thousands separators ("1,001 insertions"), so the
-// number pattern allows commas and they are stripped afterwards.
+// Above 1000 lines git prints thousands separators ("1,001 insertions"), so
+// scanning whitespace tokens avoids splitting inside numbers while dropping
+// commas before parsing.
 func parseShortstat(s string) (add, del int) {
-	add = pickCount(insertionsRe, s)
-	del = pickCount(deletionsRe, s)
-	return
-}
-
-// The two patterns are compiled once: parseShortstat runs in the refresh
-// worker on every frame that sees a dirty tree, and compiling them there spent
-// more time than the match itself.
-var (
-	insertionsRe = regexp.MustCompile(`([0-9][0-9,]*)\s+insertion`)
-	deletionsRe  = regexp.MustCompile(`([0-9][0-9,]*)\s+deletion`)
-)
-
-func pickCount(re *regexp.Regexp, s string) int {
-	m := re.FindStringSubmatch(s)
-	if m == nil {
-		return 0
+	fields := strings.Fields(s)
+	for i := 1; i < len(fields); i++ {
+		switch {
+		case strings.HasPrefix(fields[i], "insertion"):
+			add = toInt(strings.ReplaceAll(fields[i-1], ",", ""))
+		case strings.HasPrefix(fields[i], "deletion"):
+			del = toInt(strings.ReplaceAll(fields[i-1], ",", ""))
+		}
 	}
-	return toInt(strings.ReplaceAll(m[1], ",", ""))
+	return
 }
 
 // toInt converts a digit string, returning 0 on garbage.

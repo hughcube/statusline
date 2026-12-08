@@ -76,6 +76,26 @@ func Count(kind, dir string) (enabled, total int) {
 	return enabled, total
 }
 
+func countFresh(kind, dir string) (enabled, total int) {
+	if dir == "" {
+		return 0, 0
+	}
+	home := homeDir()
+	if home == "" {
+		return 0, 0
+	}
+	switch kind {
+	case "codebuddy":
+		return countCodeBuddy(home, dir)
+	case "claude":
+		return countClaude(home, dir)
+	case "antigravity":
+		return countAntigravity(home)
+	default:
+		return 0, 0
+	}
+}
+
 // diskTTL is how long a persisted count is reused without touching a single
 // config file. Every status-bar frame is a separate process, so the in-memory
 // cache above never survives one. Without a disk record each frame pays five
@@ -143,7 +163,7 @@ func CountCachedBudget(cacheDir, kind, dir string, allow func() bool) (enabled, 
 	if ok && allow != nil && !allow() {
 		return r.Enabled, r.Total
 	}
-	enabled, total = Count(kind, dir)
+	enabled, total = countFresh(kind, dir)
 	if os.Getenv("STATUSLINE_TESTING") != "1" {
 		writeRecord(path, enabled, total)
 	}
@@ -289,15 +309,20 @@ func normKey(p string) string {
 // A missing or unparsable file yields nil: a broken config must never blank
 // the status line.
 func readJSONC(path string) map[string]any {
+	doc, _ := readJSONCStatus(path)
+	return doc
+}
+
+func readJSONCStatus(path string) (map[string]any, bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, !os.IsNotExist(err)
 	}
 	var doc map[string]any
 	if json.Unmarshal(stripJSONC(b), &doc) != nil {
-		return nil
+		return nil, true
 	}
-	return doc
+	return doc, true
 }
 
 // stripJSONC removes // and /* */ comments plus trailing commas while leaving
@@ -362,11 +387,6 @@ func stripJSONC(b []byte) []byte {
 	return clean
 }
 
-func exists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
-}
-
 func strSet(v any) map[string]bool {
 	set := map[string]bool{}
 	arr, ok := v.([]any)
@@ -414,37 +434,37 @@ func addServers(dst map[string]string, v any, scope string) {
 	}
 }
 
-// firstExisting returns the first path that exists, or "".
-func firstExisting(paths ...string) string {
+func readFirstJSONC(paths ...string) (map[string]any, bool) {
 	for _, p := range paths {
-		if exists(p) {
-			return p
+		if doc, found := readJSONCStatus(p); found {
+			return doc, true
 		}
 	}
-	return ""
+	return nil, false
 }
 
 func countCodeBuddy(home, dir string) (enabled, total int) {
 	servers := map[string]string{} // name -> scope
 
-	userFile := firstExisting(
+	homeCfg := readJSONC(filepath.Join(home, ".codebuddy.json"))
+	userDoc, found := readFirstJSONC(
 		filepath.Join(home, ".codebuddy", ".mcp.json"),
 		filepath.Join(home, ".codebuddy", "mcp.json"),
 	)
-	if userFile == "" {
-		userFile = filepath.Join(home, ".codebuddy.json")
+	if !found {
+		userDoc = homeCfg
 	}
-	if doc := readJSONC(userFile); doc != nil {
-		addServers(servers, doc["mcpServers"], "user")
+	if userDoc != nil {
+		addServers(servers, userDoc["mcpServers"], "user")
 	}
 
 	var projectDisabled map[string]bool
-	if doc := readJSONC(firstExisting(filepath.Join(dir, ".mcp.json"), filepath.Join(dir, "mcp.json"))); doc != nil {
+	if doc, _ := readFirstJSONC(filepath.Join(dir, ".mcp.json"), filepath.Join(dir, "mcp.json")); doc != nil {
 		projectDisabled = strSet(doc["disabledMcpServers"])
 		addServers(servers, doc["mcpServers"], "project")
 	}
 
-	local := projectEntry(readJSONC(filepath.Join(home, ".codebuddy.json")), dir)
+	local := projectEntry(homeCfg, dir)
 	localDisabled := map[string]bool{}
 	if local != nil {
 		localDisabled = strSet(local["disabledMcpServers"])
@@ -476,8 +496,8 @@ func countClaude(home, dir string) (enabled, total int) {
 
 	if doc != nil {
 		if m, ok := doc["mcpServers"].(map[string]any); ok {
+			addServers(servers, m, "user")
 			for name, raw := range m {
-				addServers(servers, map[string]any{name: raw}, "user")
 				if entry, ok := raw.(map[string]any); ok {
 					if d, ok := entry["disabled"].(bool); ok && d {
 						builtinOff[strings.ToLower(name)] = true
