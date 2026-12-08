@@ -314,6 +314,37 @@ func TestFetchDeepSeekRefusesRedirect(t *testing.T) {
 	}
 }
 
+func TestPostJSON(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("method = %s, want POST", r.Method)
+		}
+		if r.Header.Get("Authorization") != "Bearer fixture-token" {
+			t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
+		}
+		if r.Header.Get("User-Agent") != creditsUserAgent {
+			t.Errorf("User-Agent = %q, want %q", r.Header.Get("User-Agent"), creditsUserAgent)
+		}
+		if r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("Content-Type = %q", r.Header.Get("Content-Type"))
+		}
+		b, _ := io.ReadAll(r.Body)
+		if string(b) != `{"hello":"world"}` {
+			t.Errorf("body = %q", b)
+		}
+		io.WriteString(w, `{"code":0}`)
+	}))
+	defer srv.Close()
+
+	got, err := postJSON(context.Background(), srv.URL, "fixture-token", []byte(`{"hello":"world"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"code":0}` {
+		t.Fatalf("postJSON = %q, want %q", got, `{"code":0}`)
+	}
+}
+
 func TestLoadDisabled(t *testing.T) {
 	t.Setenv("STATUSLINE_TESTING", "1")
 	dir := t.TempDir()
