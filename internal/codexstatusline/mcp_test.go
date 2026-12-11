@@ -98,8 +98,9 @@ func TestServeMCPHandshakeAndStatuslineRead(t *testing.T) {
 	text := envelope.Contents[0].Text
 	for _, want := range []string{
 		"~/Data/ms/ai-hook",
-		"statusline",
+		"statusline 优化",
 		"132.5K(13%)",
+		"In:6.0M Out:63.3K Cache:130.8K $0.42",
 		"DeepSeek-V4-Flash 1.0M high",
 		"23/41%",
 		"v0.177.1",

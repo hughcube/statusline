@@ -53,19 +53,17 @@ func statuslineTree(state statuslineState, git render.Git) map[string]any {
 		left = strings.TrimSpace(gitSeg)
 	}
 
-	var line1 []string
-	if left != "" {
-		line1 = append(line1, left)
-	}
+	var rightParts []string
 	if ctx := contextSegment(state.Thread.Usage.Context); ctx != "" {
-		line1 = append(line1, ctx)
+		rightParts = append(rightParts, ctx)
 	}
-	if tokens := compactTokenSegment(state.Thread.Usage.Total); tokens != "" {
-		line1 = append(line1, tokens)
+	if usage := usageSegment(state.Thread.Usage.Total, state.Thread.Usage.Cost); usage != "" {
+		rightParts = append(rightParts, usage)
 	}
 	if title := threadTitle(state); title != "" && !sameProject(title, path) {
-		line1 = append(line1, render.TruncHead(title, 14))
+		rightParts = append(rightParts, render.TruncHead(title, 32))
 	}
+	right := strings.Join(rightParts, " | ")
 
 	var line2 []string
 	if rates := compactRateLimitSegment(state.Account.RateLimits); rates != "" {
@@ -79,8 +77,15 @@ func statuslineTree(state statuslineState, git render.Git) map[string]any {
 	}
 
 	rows := make([]any, 0, 2)
-	if len(line1) > 0 {
-		rows = append(rows, oneLineText(strings.Join(line1, " | ")))
+	if left != "" || right != "" {
+		justify := "between"
+		switch {
+		case left == "":
+			justify = "end"
+		case right == "":
+			justify = "start"
+		}
+		rows = append(rows, alignedRow(left, right, justify))
 	}
 	if len(line2) > 0 {
 		rows = append(rows, alignedRow("", strings.Join(line2, " | "), "end"))
@@ -294,13 +299,13 @@ func contextSegment(ctx stateContext) string {
 	if ctx.UsedPercentage != nil {
 		pct := clampPercent(int(*ctx.UsedPercentage))
 		if ctx.UsedTokens != nil && *ctx.UsedTokens >= 0 {
-			return fmt.Sprintf("%s(%d%%)", formatCount(*ctx.UsedTokens), pct)
+			return fmt.Sprintf("%s(%d%%)", render.FmtTokens(*ctx.UsedTokens), pct)
 		}
 		return fmt.Sprintf("%d%%", pct)
 	}
 	if ctx.UsedTokens != nil && *ctx.UsedTokens >= 0 && ctx.ContextWindowSize != nil && *ctx.ContextWindowSize > 0 {
 		pct := clampPercent(int(math.Round(float64(*ctx.UsedTokens) * 100 / float64(*ctx.ContextWindowSize))))
-		return fmt.Sprintf("%s(%d%%)", formatCount(*ctx.UsedTokens), pct)
+		return fmt.Sprintf("%s(%d%%)", render.FmtTokens(*ctx.UsedTokens), pct)
 	}
 	return ""
 }
@@ -335,21 +340,35 @@ func statuslineModelSegment(model stateModel, contextSize *int64) string {
 	return render.TruncHead(seg, 48)
 }
 
-func compactTokenSegment(counts *stateCounts) string {
-	if counts == nil {
-		return ""
+func usageSegment(counts *stateCounts, cost *stateCost) string {
+	var parts []string
+	if counts != nil {
+		in, out := counts.TotalInputTokens, counts.OutputTokens
+		cacheRead, cacheWrite := counts.CacheReadInputTokens, counts.CacheWriteInputTokens
+		if in > 0 || out > 0 || cacheRead > 0 || cacheWrite > 0 {
+			if in < 0 {
+				in = 0
+			}
+			if out < 0 {
+				out = 0
+			}
+			tok := "In:" + render.FmtTokens(in) + " Out:" + render.FmtTokens(out)
+			if cacheRead > 0 {
+				tok += " Cache:" + render.FmtTokens(cacheRead)
+			}
+			if cacheWrite > 0 {
+				tok += " CacheWrite:" + render.FmtTokens(cacheWrite)
+			}
+			parts = append(parts, tok)
+		}
 	}
-	in, out := counts.TotalInputTokens, counts.OutputTokens
-	switch {
-	case in > 0 && out > 0:
-		return render.TruncHead(formatCount(in)+"/"+formatCount(out), 20)
-	case in > 0:
-		return render.TruncHead("In:"+formatCount(in), 20)
-	case out > 0:
-		return render.TruncHead("Out:"+formatCount(out), 20)
-	default:
-		return ""
+	if cost != nil && cost.TotalCostUSD != nil &&
+		!math.IsNaN(*cost.TotalCostUSD) && !math.IsInf(*cost.TotalCostUSD, 0) && *cost.TotalCostUSD > 0 {
+		if cn := fmt.Sprintf("%.2f", *cost.TotalCostUSD); cn != "0.00" {
+			parts = append(parts, "$"+cn)
+		}
 	}
+	return strings.Join(parts, " ")
 }
 
 func compactRateLimitSegment(limits []stateRateLimit) string {
@@ -399,20 +418,6 @@ func rateWindowLabel(minutes *int64) string {
 		return fmt.Sprintf("%dh", *minutes/60)
 	default:
 		return fmt.Sprintf("%dm", *minutes)
-	}
-}
-
-func formatCount(n int64) string {
-	if n <= 0 {
-		return "0"
-	}
-	switch {
-	case n < 1000:
-		return strconv.FormatInt(n, 10)
-	case n < 999_950:
-		return fmt.Sprintf("%.1fK", float64(n)/1000)
-	default:
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
 	}
 }
 
