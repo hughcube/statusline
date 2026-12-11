@@ -34,10 +34,11 @@ const (
 	cacheHeaderSize   = 112
 	cacheFlagSynced   = 1 << 0
 	maxCachedWALPages = 16384
-	maxLookbackRows   = 8
+	maxLookbackRows   = 24
 
-	minStreamMS  = 100.0
-	maxDecodeTPS = 2000.0
+	minStreamMS     = 500.0
+	minStreamTokens = 50
+	maxDecodeTPS    = 800.0
 
 	pruneInterval = time.Hour
 	recordMaxAge  = 14 * 24 * time.Hour
@@ -105,16 +106,14 @@ func LoadFromDir(appDataDir, cacheDir, sessionID string, outTokens int64, allow 
 	}
 
 	if haveCache {
-		// Fast path 1: neither DB nor WAL changed on disk.
+		// Fast path: neither DB nor WAL changed on disk. When a WAL file is
+		// present, also verify the WAL header salts and next-frame slot so
+		// NTFS open-handle mtime lag or in-place WAL reuse never stalls reads.
 		if hdr.DBMtime == dbMtime && hdr.DBSize == dbSize &&
 			hdr.WALMtime == walMtime && hdr.WALSize == walSize {
-			return hdr.SpeedTPS
-		}
-		// Fast path 2: WAL moved (e.g. tool step written to `steps`), but the
-		// host payload's cumulative output_tokens has not changed since we
-		// already synced the corresponding generation row.
-		if outTokens > 0 && outTokens == hdr.OutTokens && (hdr.Flags&cacheFlagSynced) != 0 {
-			return hdr.SpeedTPS
+			if walSize < walHeaderSize || walProbeUnchanged(walPath, walSize, hdr) {
+				return hdr.SpeedTPS
+			}
 		}
 	}
 
@@ -283,23 +282,14 @@ func readLatestSpeed(dbPath, walPath string, prevWAL *walState, cachedRoot uint3
 }
 
 func computeTPS(m genMetrics) (float64, bool) {
-	if m.OutputTokens <= 0 {
+	if m.OutputTokens < minStreamTokens || m.StreamingMS < minStreamMS {
 		return 0, false
 	}
-	if m.StreamingMS >= minStreamMS {
-		tps := float64(m.OutputTokens) * 1000.0 / m.StreamingMS
-		if tps >= 0.05 && tps <= maxDecodeTPS {
-			return tps, true
-		}
+	tps := float64(m.OutputTokens) * 1000.0 / m.StreamingMS
+	if tps < 0.05 || tps > maxDecodeTPS {
+		return 0, false
 	}
-	totalMS := m.TTFTMS + m.StreamingMS
-	if totalMS >= minStreamMS {
-		e2e := float64(m.OutputTokens) * 1000.0 / totalMS
-		if e2e >= 0.05 && e2e <= maxDecodeTPS {
-			return e2e, true
-		}
-	}
-	return 0, false
+	return tps, true
 }
 
 func isSafeSessionID(sid string) bool {

@@ -351,14 +351,16 @@ func TestLookbackSkipsErrorAndZeroOutputRows(t *testing.T) {
 	cacheDir := t.TempDir()
 	sid := "22222222-3333-4444-5555-666666666666"
 
-	valid := encodeGenBlob(1500, 4, 0, 6, 0, 0, 0)        // 250.0 t/s
-	errRow := encodeGenBlob(0, 1, 0, 0, 0, 0, 0)          // error / 0 output
-	glitch := encodeGenBlob(10, 0, 5_000_000, 0, 0, 0, 0) // < 100ms total
+	valid := encodeGenBlob(1500, 4, 0, 6, 0, 0, 0)                        // 250.0 t/s
+	errRow := encodeGenBlob(0, 1, 0, 0, 0, 0, 0)                          // error / 0 output
+	glitch := encodeGenBlob(10, 0, 5_000_000, 0, 0, 0, 0)                 // < 50 tokens & < 500ms
+	burstyTool := encodeGenBlob(149, 8, 887_000_000, 0, 77_900_000, 0, 0) // 1912 t/s raw burst, 16.6 e2e -> must skip!
 
 	pages := buildSQLiteDB(4096, []testRow{
 		{rowid: 10, payload: buildGenRecord(valid)},
 		{rowid: 11, payload: buildGenRecord(errRow)},
 		{rowid: 12, payload: buildGenRecord(glitch)},
+		{rowid: 13, payload: buildGenRecord(burstyTool)},
 	})
 	writeDBFile(t, filepath.Join(appData, "conversations", sid+".db"), pages)
 
@@ -429,16 +431,41 @@ func TestWALOverlayIncrementalUncommittedAndCheckpoint(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(walPath, future, future)
 
-	// Fast path 2: same outTokens (2500) skips WAL scan while synced.
-	gotSkipped := LoadFromDir(appData, cacheDir, sid, 2500, func() bool {
-		t.Fatal("fast path 2 must skip WAL scan when outTokens is unchanged and synced")
-		return false
-	})
-	assertNear(t, gotSkipped, 150.0, 0.05)
-
-	// Once outTokens advances, incremental WAL scan picks up row 3 (240.0 t/s).
-	got3 := LoadFromDir(appData, cacheDir, sid, 4900, nil)
+	// Incremental WAL scan picks up row 3 (240.0 t/s) even if outTokens did not advance.
+	got3 := LoadFromDir(appData, cacheDir, sid, 2500, nil)
 	assertNear(t, got3, 240.0, 0.05)
+
+	// Simulate in-place WAL append with identical file size and mtime (NTFS delayed
+	// metadata flush): walProbeUnchanged must still detect the new frame at WALOff.
+	row3b := encodeGenBlob(2850, 2, 0, 10, 0, 0, 0)
+	leaf3b := make([]byte, 4096)
+	writeLeafPage(leaf3b, 0, []testRow{
+		{rowid: 1, payload: buildGenRecord(row1)},
+		{rowid: 2, payload: buildGenRecord(row2)},
+		{rowid: 3, payload: buildGenRecord(row3)},
+		{rowid: 4, payload: buildGenRecord(row3b)},
+	}, 4096, nil)
+	// Pre-allocate trailing zero space so appending a frame keeps walSize constant.
+	padded := append(append([]byte(nil), wb2.buf...), make([]byte, 4096+walFrameHdrSize)...)
+	if err := os.WriteFile(walPath, padded, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	futurePad := future.Add(1 * time.Second)
+	_ = os.Chtimes(walPath, futurePad, futurePad)
+	// Warm cache at padded walSize (still at row 3 = 240 t/s).
+	assertNear(t, LoadFromDir(appData, cacheDir, sid, 4900, nil), 240.0, 0.05)
+	cacheStat, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Write row 4 frame into the pre-allocated slot and restore exact previous mtime!
+	wb2.appendFrame(2, uint32(len(basePages)), leaf3b)
+	if err := os.WriteFile(walPath, wb2.buf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(walPath, cacheStat.ModTime(), cacheStat.ModTime())
+	got3b := LoadFromDir(appData, cacheDir, sid, 4900, nil)
+	assertNear(t, got3b, 285.0, 0.05)
 
 	// Simulate WAL reset / checkpoint with new salts and row 4 (310.0 t/s).
 	row4 := encodeGenBlob(3100, 2, 0, 10, 0, 0, 0)

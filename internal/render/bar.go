@@ -53,7 +53,7 @@ func StyleFor(client string, probeW int) Style {
 	case "codebuddy":
 		return Style{Container: probeW - 1, ByteLimit: probeW, Cursor: true}
 	case "antigravity":
-		return Style{Container: probeW}
+		return Style{Container: probeW, PerfTailOnLine2: true}
 	case "opencode":
 		return Style{Container: probeW, PerfTailOnLine2: true}
 	default:

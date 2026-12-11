@@ -264,6 +264,47 @@ func scanWAL(f *os.File, pageSize int, prev *walState, allow func() bool) (*walS
 	return ws, nil
 }
 
+// walProbeUnchanged performs a minimal 56-byte check (32-byte WAL header +
+// 24-byte next-frame header at hdr.WALOff) to guard against Windows NTFS
+// delaying LastWriteTime updates on an open WAL handle or SQLite reusing a
+// pre-allocated WAL file without changing its size.
+func walProbeUnchanged(walPath string, walSize int64, hdr cacheHeader) bool {
+	if walSize < walHeaderSize || hdr.WALOff < walHeaderSize || hdr.WALOff > walSize {
+		return false
+	}
+	f, err := openReadShared(walPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	var wh [walHeaderSize]byte
+	if _, err := f.ReadAt(wh[:], 0); err != nil {
+		return false
+	}
+	magic := binary.BigEndian.Uint32(wh[0:4])
+	if magic != walMagicLE && magic != walMagicBE {
+		return false
+	}
+	if binary.BigEndian.Uint32(wh[12:16]) != hdr.WALSeq ||
+		binary.BigEndian.Uint32(wh[16:20]) != hdr.WALSalt1 ||
+		binary.BigEndian.Uint32(wh[20:24]) != hdr.WALSalt2 {
+		return false
+	}
+
+	if hdr.WALOff+walFrameHdrSize <= walSize {
+		var fh [walFrameHdrSize]byte
+		if _, err := f.ReadAt(fh[:], hdr.WALOff); err == nil {
+			fSalt1 := binary.BigEndian.Uint32(fh[8:12])
+			fSalt2 := binary.BigEndian.Uint32(fh[12:16])
+			if fSalt1 == hdr.WALSalt1 && fSalt2 == hdr.WALSalt2 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func walChecksum(b []byte, s0, s1 uint32, bigEndian bool) (uint32, uint32) {
 	if bigEndian {
 		for i := 0; i+8 <= len(b); i += 8 {

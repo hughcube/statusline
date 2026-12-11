@@ -80,7 +80,7 @@ func TestStyleFor(t *testing.T) {
 	if s := StyleFor("codebuddy", 157); s.Container != 156 || s.ByteLimit != 157 || !s.Cursor {
 		t.Errorf("codebuddy style 错误: %+v", s)
 	}
-	if s := StyleFor("antigravity", 120); s.Container != 120 || s.ByteLimit != 0 || s.Cursor {
+	if s := StyleFor("antigravity", 120); s.Container != 120 || s.ByteLimit != 0 || s.Cursor || !s.PerfTailOnLine2 {
 		t.Errorf("antigravity style 错误: %+v", s)
 	}
 	if s := StyleFor("claude", 120); s.Container != 116 {
