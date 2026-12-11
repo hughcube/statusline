@@ -23,6 +23,7 @@ import (
 // BarResult is everything one rendering produced, for --debug and for tests.
 type BarResult struct {
 	Output    string
+	Layout    render.Layout
 	Agent     string
 	ProbeW    int
 	WidthFrom widthsource.Source
@@ -81,13 +82,17 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	a := agent.Resolve(agentName, p)
 	f := a.Parse(p)
 	t := mark("parse", t0)
-	if opts.MCPEnabled {
+	if opts.MCPEnabled && f.MCPEnabled == 0 {
 		// CountCachedBudget keeps this to a single small file read per frame and
 		// only pays for a recount while the frame still has room; a frame that
 		// has none renders the last known count instead. Dropping the segment
 		// entirely (what an outer budget gate used to do) made MCP servers
 		// vanish from the bar on exactly the slow frames, which is worse than a
 		// number that lags by one TTL.
+		//
+		// When the host payload already carries a live count (for example
+		// OpenCode's TUI plugin reading connected servers from memory), keep
+		// that count and avoid touching disk.
 		f.MCPEnabled, _ = mcpcfg.CountCachedBudget(CacheDir(), a.Name(), f.Dir, budget.Allow)
 	}
 	t = mark("mcp", t)
@@ -157,7 +162,8 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	// text the host will show. It can still delay the frame: budget.Allow() below
 	// only decides whether the write starts, not how long a temp file and a rename
 	// take on a cache directory that is on a stalled disk or a dead network share.
-	output := render.BuildWith(f, a.Name(), probeW, git, bill)
+	layout := render.BuildLayout(f, a.Name(), probeW, git, bill)
+	output := render.FormatLayout(layout)
 	t = mark("render", t)
 
 	if a.Name() == "antigravity" && observe.Enabled(opts.Observe) && budget.Allow() {
@@ -173,6 +179,7 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 
 	return BarResult{
 		Output:    output,
+		Layout:    layout,
 		Agent:     a.Name(),
 		ProbeW:    probeW,
 		WidthFrom: src,

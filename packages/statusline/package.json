@@ -1,0 +1,51 @@
+{
+  "name": "@hughcube/statusline",
+  "version": "1.4.4",
+  "description": "Shared TypeScript statusline renderer, cache readers, and host adapters (parity-locked with the Go binary)",
+  "keywords": [
+    "statusline",
+    "opencode",
+    "opencode-plugin",
+    "tui",
+    "cli",
+    "ai-agent"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tui": "./src/adapters/opencode/tui.tsx",
+    "./opencode": "./src/adapters/opencode/tui.tsx"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hughcube/statusline.git",
+    "directory": "packages/statusline"
+  },
+  "homepage": "https://github.com/hughcube/statusline#readme",
+  "bugs": {
+    "url": "https://github.com/hughcube/statusline/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.0.0",
+    "@opentui/core": ">=0.8.0",
+    "@opentui/solid": ">=0.8.0",
+    "solid-js": ">=1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": { "optional": true },
+    "@opentui/core": { "optional": true },
+    "@opentui/solid": { "optional": true },
+    "solid-js": { "optional": true }
+  }
+}

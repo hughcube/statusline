@@ -156,3 +156,51 @@ func TestMCPCountSurvivesExhaustedBudget(t *testing.T) {
 		t.Fatalf("room to recount must clear the segment: %s", res.Output)
 	}
 }
+
+func TestBarOpenCodePrefersLiveMCPCount(t *testing.T) {
+	cacheDir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AI_CACHE_HOME", cacheDir)
+	t.Setenv("STATUSLINE_TESTING", "1")
+	clearObserveEnv(t)
+
+	proj := filepath.Join(home, "proj")
+	if err := os.MkdirAll(filepath.Join(home, ".config", "opencode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".config", "opencode", "opencode.json"),
+		[]byte(`{"mcp":{"servers":{"disk-only":{"type":"local","command":["x"]}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Payload carries live connected MCP count (4) -> must beat disk count (1).
+	livePayload := []byte(`{
+		"product": "opencode",
+		"workspace": {"current_dir": "` + filepath.ToSlash(proj) + `"},
+		"model": {"display_name": "Gemini 4 Neon"},
+		"version": "2.5.1",
+		"mcp": {"enabled": 4}
+	}`)
+	res := BarWithOptions(livePayload, "auto", BarOptions{WidthOverride: 140, MCPEnabled: true})
+	if res.Agent != "opencode" {
+		t.Fatalf("agent = %q, want opencode", res.Agent)
+	}
+	if !strings.Contains(res.Layout.Line2, "MCP×4") {
+		t.Fatalf("expected live MCP×4 in line2, got %q", res.Layout.Line2)
+	}
+
+	// Payload without mcp.enabled falls back to opencode.json on disk (1).
+	diskPayload := []byte(`{
+		"product": "opencode",
+		"workspace": {"current_dir": "` + filepath.ToSlash(proj) + `"},
+		"model": {"display_name": "Gemini 4 Neon"},
+		"version": "2.5.1"
+	}`)
+	res = BarWithOptions(diskPayload, "auto", BarOptions{WidthOverride: 140, MCPEnabled: true})
+	if !strings.Contains(res.Layout.Line2, "MCP×1") {
+		t.Fatalf("expected disk fallback MCP×1 in line2, got %q", res.Layout.Line2)
+	}
+}

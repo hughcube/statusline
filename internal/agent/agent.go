@@ -40,8 +40,9 @@ type Fields struct {
 	CtxSize     int64
 	UsedPct     *float64 // window usage computed by CodeBuddy itself
 
-	CostUSD float64
-	DurMS   int64
+	CostUSD  float64
+	SpeedTPS float64
+	DurMS    int64
 
 	Effort  string
 	Think   string
@@ -49,9 +50,10 @@ type Fields struct {
 	Fast    bool
 	Sandbox bool
 
-	PlanTier string
-	Email    string
-	Quotas   []Quota
+	PlanTier     string
+	Email        string
+	ChannelUsage string
+	Quotas       []Quota
 
 	// MCPEnabled is the number of MCP servers this directory has turned on.
 	// 0 hides the segment, so CLIs without MCP configuration never show it.

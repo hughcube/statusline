@@ -112,9 +112,9 @@ func PlanName(tier string) string {
 
 func appendTrial(plan string) string {
 	if head, tail, ok := strings.Cut(plan, " "); ok && isMultiplier(tail) {
-		return head + "T " + tail
+		return head + sharedStyle.TrialSuffix + " " + tail
 	}
-	return plan + "T"
+	return plan + sharedStyle.TrialSuffix
 }
 
 func isMultiplier(s string) bool {
@@ -130,25 +130,19 @@ func isMultiplier(s string) bool {
 }
 
 func shortPlan(tier string) string {
-	switch tier {
-	case "Google AI Pro":
-		return "Pro"
-	case "Google AI Ultra":
-		return "Ultra"
-	case "Google AI Ultra 5x":
-		return "Ultra 5x"
-	case "Google AI Ultra 20x":
-		return "Ultra 20x"
-	case "Google AI Plus":
-		return "Plus"
+	if mapped, ok := sharedStyle.PlanNames[tier]; ok {
+		return mapped
 	}
 	return tier
 }
 
-var effortWords = map[string]string{
-	"high": "high", "low": "low", "medium": "medium", "minimal": "minimal",
-	"max": "max", "xhigh": "xhigh",
-}
+var effortWords = func() map[string]string {
+	m := make(map[string]string, len(sharedStyle.EffortWords))
+	for _, w := range sharedStyle.EffortWords {
+		m[w] = w
+	}
+	return m
+}()
 
 // Normalize fills fields the payload may omit (effort / think):
 // infer from model annotations first, then fall back to CodeBuddy settings.json.

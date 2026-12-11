@@ -290,3 +290,25 @@ func TestContractPlanTrialSuffix(t *testing.T) {
 	assertParts(t, out, "nileshbhaikhunti@gmail.com(ProT)")
 	assertNotParts(t, out, "Google AI Pro", "Trial")
 }
+
+func TestContractOpenCode(t *testing.T) {
+	payload := `{"product":"opencode","workspace":{"current_dir":"C:/fixture/project","git_worktree":"oc-bar"},"model":{"display_name":"Gemini 4 Neon","variant":"high"},"agent":{"name":"plan"},"version":"2.5.1","session_id":"ses_42","session_name":"右侧栏改底栏","context_window":{"context_window_size":1000000,"total_input_tokens":84000,"total_output_tokens":9500,"current_usage":{"cache_read_input_tokens":60000,"cache_creation_input_tokens":2000},"used_percentage":15.2},"cost":{"total_cost_usd":0.28,"total_duration_ms":90000},"mcp":{"enabled":3},"terminal_width":140}`
+	out := renderBar(t, payload, 140)
+	assertParts(t, out,
+		"wt:oc-bar",
+		"152.0K(15%)",
+		"In:84.0K Out:9.5K Cache:60.0K CacheWrite:2.0K",
+		"$0.28",
+		"1m30s",
+		"右侧栏改底栏",
+		"MCP×3",
+		"Gemini 4 Neon 1.0M high [plan]",
+		"v2.5.1",
+	)
+	if strings.Contains(out, "\x1b[1G") {
+		t.Errorf("opencode must not emit CSI CHA cursor moves: %q", out)
+	}
+	if got := rightEdge(out); got != 140 {
+		t.Errorf("opencode right edge = %d, want 140", got)
+	}
+}

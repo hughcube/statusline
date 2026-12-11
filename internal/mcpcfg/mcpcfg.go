@@ -63,6 +63,8 @@ func Count(kind, dir string) (enabled, total int) {
 		enabled, total = countClaude(home, dir)
 	case "antigravity":
 		enabled, total = countAntigravity(home)
+	case "opencode":
+		enabled, total = countOpenCode(home, dir)
 	default:
 		return 0, 0
 	}
@@ -91,6 +93,8 @@ func countFresh(kind, dir string) (enabled, total int) {
 		return countClaude(home, dir)
 	case "antigravity":
 		return countAntigravity(home)
+	case "opencode":
+		return countOpenCode(home, dir)
 	default:
 		return 0, 0
 	}
@@ -252,6 +256,16 @@ func candidateFiles(kind, home, dir string) []string {
 		}
 	case "antigravity":
 		return []string{filepath.Join(home, ".gemini", "config", "mcp_config.json")}
+	case "opencode":
+		cfgDir := opencodeConfigDir(home)
+		return []string{
+			filepath.Join(cfgDir, "opencode.json"),
+			filepath.Join(cfgDir, "opencode.jsonc"),
+			filepath.Join(dir, "opencode.json"),
+			filepath.Join(dir, "opencode.jsonc"),
+			filepath.Join(dir, ".opencode", "opencode.json"),
+			filepath.Join(dir, ".opencode", "opencode.jsonc"),
+		}
 	}
 	return nil
 }
@@ -565,4 +579,63 @@ func countAntigravity(home string) (enabled, total int) {
 		}
 	}
 	return enabled, len(m)
+}
+
+func opencodeConfigDir(home string) string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "opencode")
+	}
+	return filepath.Join(home, ".config", "opencode")
+}
+
+// countOpenCode follows OpenCode V2's config layering: global config first,
+// then direct project opencode.json(c), then .opencode/opencode.json(c).
+// Later layers override earlier entries of the same server name.
+func countOpenCode(home, dir string) (enabled, total int) {
+	cfgDir := opencodeConfigDir(home)
+	paths := []string{
+		filepath.Join(cfgDir, "opencode.json"),
+		filepath.Join(cfgDir, "opencode.jsonc"),
+		filepath.Join(dir, "opencode.json"),
+		filepath.Join(dir, "opencode.jsonc"),
+		filepath.Join(dir, ".opencode", "opencode.json"),
+		filepath.Join(dir, ".opencode", "opencode.jsonc"),
+	}
+	// name (lowercased) -> enabled
+	servers := map[string]bool{}
+	for _, p := range paths {
+		doc := readJSONC(p)
+		if doc == nil {
+			continue
+		}
+		mcpObj, ok := doc["mcp"].(map[string]any)
+		if !ok {
+			continue
+		}
+		// V2 puts servers under mcp.servers; V1 put them directly under mcp.
+		entries := mcpObj
+		if nested, ok := mcpObj["servers"].(map[string]any); ok {
+			entries = nested
+		}
+		for name, raw := range entries {
+			entry, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			on := true
+			if d, ok := entry["disabled"].(bool); ok && d {
+				on = false
+			}
+			if e, ok := entry["enabled"].(bool); ok && !e {
+				on = false
+			}
+			servers[strings.ToLower(name)] = on
+		}
+	}
+	for _, on := range servers {
+		if on {
+			enabled++
+		}
+	}
+	return enabled, len(servers)
 }

@@ -3,7 +3,7 @@
 //
 // Usage:
 //
-//	statusline bar   [--agent codebuddy|antigravity|claude|generic|auto] [--width N] [--mcp] [--observe[=off]] [--debug]
+//	statusline bar   [--agent codebuddy|antigravity|opencode|claude|generic|auto] [--width N] [--format text|json] [--mcp] [--observe[=off]] [--debug]
 //	statusline title [--agent ...] [--debug]
 //	statusline --version
 //
@@ -84,22 +84,84 @@ func versionString() string {
 
 func usage() {
 	fmt.Fprint(os.Stderr, "statusline — agent status bar / terminal title\n\n"+
-		"  statusline bar   [--agent NAME] [--width N] [--mcp] [--observe[=off]] [--debug]\n"+
+		"  statusline bar   [--agent NAME] [--width N] [--format text|json] [--mcp] [--observe[=off]] [--debug]\n"+
 		"  statusline title [--agent NAME] [--debug]\n"+
 		"  statusline --version\n\n"+
-		"agent: auto(default) | codebuddy | antigravity | claude | generic\n"+
+		"agent: auto(default) | codebuddy | antigravity | opencode | claude | generic\n"+
 		"payload is read from stdin.\n")
+}
+
+type barJSON struct {
+	Agent    string       `json:"agent"`
+	Width    int          `json:"width"`
+	WidthSrc string       `json:"width_src"`
+	Line1    barLine1JSON `json:"line1"`
+	Line2    string       `json:"line2"`
+	Meta     barMetaJSON  `json:"meta"`
+}
+
+type barLine1JSON struct {
+	Left  string `json:"left"`
+	Right string `json:"right"`
+}
+
+type barMetaJSON struct {
+	UsedPct      int     `json:"used_pct"`
+	CostUSD      float64 `json:"cost_usd"`
+	MCPEnabled   int     `json:"mcp_enabled"`
+	GitBranch    string  `json:"git_branch,omitempty"`
+	GitDirty     int     `json:"git_dirty,omitempty"`
+	BillingStale bool    `json:"billing_stale,omitempty"`
+}
+
+func formatBarOutput(res app.BarResult, format string) (string, error) {
+	switch format {
+	case "", "text":
+		return res.Output, nil
+	case "json":
+		doc := barJSON{
+			Agent:    res.Agent,
+			Width:    res.ProbeW,
+			WidthSrc: string(res.WidthFrom),
+			Line1: barLine1JSON{
+				Left:  res.Layout.Line1Left,
+				Right: res.Layout.Line1Right,
+			},
+			Line2: res.Layout.Line2,
+			Meta: barMetaJSON{
+				UsedPct:      res.Layout.UsedPct,
+				CostUSD:      res.Fields.CostUSD,
+				MCPEnabled:   res.Fields.MCPEnabled,
+				GitBranch:    res.Git.Branch,
+				GitDirty:     res.Git.Dirty,
+				BillingStale: res.Billing.Stale,
+			},
+		}
+		b, err := json.Marshal(doc)
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	default:
+		return "", fmt.Errorf("invalid --format %q (want text or json)", format)
+	}
 }
 
 func runBar(args []string) int {
 	fs := flag.NewFlagSet("bar", flag.ContinueOnError)
 	name := fs.String("agent", "auto", "agent name or auto")
 	width := fs.Int("width", 0, "override the terminal width (debugging)")
+	format := fs.String("format", "text", "output format: text or json")
 	mcp := fs.Bool("mcp", false, "show the number of enabled MCP servers")
 	var observeSpec observeFlag
 	fs.Var(&observeSpec, "observe", "publish observation records for this agent (no value needed)")
 	verbose := fs.Bool("debug", false, "dump the parsed payload to stderr")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	fmtMode := strings.ToLower(strings.TrimSpace(*format))
+	if fmtMode != "" && fmtMode != "text" && fmtMode != "json" {
+		fmt.Fprintf(os.Stderr, "invalid --format %q (want text or json)\n", *format)
 		return 2
 	}
 	// The clock starts before the payload is read: the host times the whole
@@ -121,6 +183,11 @@ func runBar(args []string) int {
 	if *verbose {
 		dumpDebug(res.Agent, res.ProbeW, string(res.WidthFrom), res.Fields, res.Git, res.Billing)
 	}
+	out, err := formatBarOutput(res, fmtMode)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
 	var billDiag any
 	if res.Billing.Provider != "" {
 		billDiag = res.Billing
@@ -133,12 +200,12 @@ func runBar(args []string) int {
 		WidthSrc:   string(res.WidthFrom),
 		DurationMS: time.Since(start).Milliseconds(),
 		Payload:    raw,
-		Output:     res.Output,
+		Output:     out,
 		Extra:      res.Git,
 		Billing:    billDiag,
 		Stage:      res.Stage,
 	})
-	fmt.Println(res.Output)
+	fmt.Println(out)
 	return 0
 }
 

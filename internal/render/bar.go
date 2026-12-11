@@ -42,6 +42,9 @@ type Style struct {
 	ByteLimit int
 	// Cursor selects CSI cursor positioning (CodeBuddy) instead of ESC0 + spaces.
 	Cursor bool
+	// PerfTailOnLine2 moves speed (t/s) and duration off line 1 onto line 2,
+	// freeing line 1 horizontal space for path, git stats and session title.
+	PerfTailOnLine2 bool
 }
 
 // StyleFor returns the container constraints for a client.
@@ -51,9 +54,27 @@ func StyleFor(client string, probeW int) Style {
 		return Style{Container: probeW - 1, ByteLimit: probeW, Cursor: true}
 	case "antigravity":
 		return Style{Container: probeW}
+	case "opencode":
+		return Style{Container: probeW, PerfTailOnLine2: true}
 	default:
 		return Style{Container: probeW - 4}
 	}
+}
+
+// Layout holds the width-fitted, plain-text status bar pieces before terminal
+// padding or ANSI positioning is applied. Structured consumers such as TUI
+// plugins use these fields directly with native layout primitives, while
+// FormatLayout turns the same Layout into the two-line terminal string.
+type Layout struct {
+	Width      int    `json:"width"`
+	Container  int    `json:"container"`
+	Line1Left  string `json:"line1_left"`
+	Line1Right string `json:"line1_right"`
+	Line2      string `json:"line2"`
+	UsedPct    int    `json:"used_pct"`
+	Gap        int    `json:"-"`
+	Pad        int    `json:"-"`
+	Cursor     bool   `json:"-"`
 }
 
 // Build renders the two status lines without a billing segment.
@@ -64,6 +85,11 @@ func Build(f *agent.Fields, client string, probeW int, git Git) string {
 // BuildWith renders the two status lines including the billing segment. The
 // result contains the inner newline but no trailing newline.
 func BuildWith(f *agent.Fields, client string, probeW int, git Git, bill Billing) string {
+	return FormatLayout(BuildLayout(f, client, probeW, git, bill))
+}
+
+// BuildLayout computes the fitted plain-text segments for both status lines.
+func BuildLayout(f *agent.Fields, client string, probeW int, git Git, bill Billing) Layout {
 	f = Normalize(f, client)
 	// Balance and credits come from outside the payload (JWT claims, cached
 	// API responses): keep them on one line before they reach the renderer.
@@ -77,7 +103,7 @@ func BuildWith(f *agent.Fields, client string, probeW int, git Git, bill Billing
 
 	disp := OneLine(DisplayPath(f.Dir, HomeDir()))
 	gitSeg := gitSegment(git, f.Worktree)
-	ctx := contextSeg(f)
+	ctx, usedPct := contextSegWithPct(f)
 
 	// Line 1 is fitted, never assumed to fit. The directory used to be the only
 	// segment that shrank, so a long branch name plus the usage counters could
@@ -87,7 +113,7 @@ func BuildWith(f *agent.Fields, client string, probeW int, git Git, bill Billing
 	// width.
 	var l1l, l1r string
 	gap := 1
-	for _, perf := range perfTiers(f) {
+	for _, perf := range perfTiers(f, !st.PerfTailOnLine2) {
 		l1l, l1r, gap = layoutLine1(f, disp, gitSeg, ctx, perf, st, wt)
 		if fitsLine(l1l, l1r, gap, st, wt) {
 			break
@@ -133,21 +159,41 @@ func BuildWith(f *agent.Fields, client string, probeW int, git Git, bill Billing
 		pad = 0
 	}
 
-	if st.Cursor {
+	return Layout{
+		Width:      probeW,
+		Container:  wt,
+		Line1Left:  l1l,
+		Line1Right: l1r,
+		Line2:      l2,
+		UsedPct:    usedPct,
+		Gap:        gap,
+		Pad:        pad,
+		Cursor:     st.Cursor,
+	}
+}
+
+// FormatLayout turns a fitted Layout into the terminal status bar string.
+func FormatLayout(l Layout) string {
+	if l.Cursor {
 		var b strings.Builder
-		fmt.Fprintf(&b, "\x1b[1G%s\x1b[%dC%s\n", l1l, gap, l1r)
-		if pad >= 1 {
-			fmt.Fprintf(&b, "\x1b[1G\x1b[%dC%s", pad, l2)
+		fmt.Fprintf(&b, "\x1b[1G%s\x1b[%dC%s\n", l.Line1Left, l.Gap, l.Line1Right)
+		if l.Pad >= 1 {
+			fmt.Fprintf(&b, "\x1b[1G\x1b[%dC%s", l.Pad, l.Line2)
 		} else {
-			b.WriteString("\x1b[1G" + l2)
+			b.WriteString("\x1b[1G" + l.Line2)
 		}
 		return b.String()
 	}
-	return l1l + strings.Repeat(" ", gap) + l1r + "\n\x1b[0m" + strings.Repeat(" ", pad) + l2
+	return l.Line1Left + strings.Repeat(" ", l.Gap) + l.Line1Right + "\n\x1b[0m" + strings.Repeat(" ", l.Pad) + l.Line2
 }
 
 // contextSeg renders used tokens and the window percentage.
 func contextSeg(f *agent.Fields) string {
+	s, _ := contextSegWithPct(f)
+	return s
+}
+
+func contextSegWithPct(f *agent.Fields) (string, int) {
 	ctx := f.CtxSize
 	if ctx <= 0 {
 		ctx = 1048576
@@ -155,7 +201,7 @@ func contextSeg(f *agent.Fields) string {
 	var used int64
 	var pct int
 	if f.UsedPct != nil && *f.UsedPct >= 0 {
-		// CodeBuddy 自带窗口占用:先量化到两位小数再反推 token,保证两个值自洽
+		// CodeBuddy/OpenCode 自带窗口占用:先量化到两位小数再反推 token,保证两个值自洽
 		hundredths := int(*f.UsedPct*100 + 0.5)
 		used = int64((int64(hundredths)*ctx + 5000) / 10000)
 		pct = (hundredths + 50) / 100
@@ -163,29 +209,51 @@ func contextSeg(f *agent.Fields) string {
 		used = f.InTokens + f.OutTokens
 		pct = int((used*100 + ctx/2) / ctx)
 	}
-	return fmt.Sprintf("%s(%d%%)", FmtTokens(used), pct)
+	return fmt.Sprintf("%s(%d%%)", FmtTokens(used), pct), pct
 }
 
-// perfSeg renders In/Out[/Cache][/CacheWrite][/$cost][/duration].
-func perfSeg(f *agent.Fields) string { return perfSegAt(f, 0) }
+// perfSeg renders In/Out[/Cache][/CacheWrite][/$cost][/speed][/duration].
+func perfSeg(f *agent.Fields) string { return perfSegAt(f, 0, true) }
 
 // perfSegAt renders the usage segment with an explicit drop level. Higher
-// levels give up the tail first: duration and cost are the values a reader can
-// also find elsewhere, the cache counters next; the token pair never goes.
-func perfSegAt(f *agent.Fields, lvl int) string {
+// levels give up the tail first: duration, speed and cost are the values a
+// reader can also find elsewhere, the cache counters next; the token pair
+// never goes.
+func perfSegAt(f *agent.Fields, lvl int, includeTail bool) string {
 	parts := []string{"In:" + FmtTokens(f.InTokens) + " Out:" + FmtTokens(f.OutTokens)}
-	if lvl <= 4 && f.CacheRead > 0 {
+	if lvl <= 5 && f.CacheRead > 0 {
 		parts[0] += " Cache:" + FmtTokens(f.CacheRead)
 	}
-	if lvl <= 3 && f.CacheCreate > 0 {
+	if lvl <= 4 && f.CacheCreate > 0 {
 		parts[0] += " CacheWrite:" + FmtTokens(f.CacheCreate)
 	}
-	if lvl <= 2 && f.CostUSD > 0 {
+	if lvl <= 3 && f.CostUSD > 0 {
 		// Format first, then drop the value: a sub-cent cost must not render as
 		// "$0.00" (the legacy implementation did the same check after formatting).
 		if cn := fmt.Sprintf("%.2f", f.CostUSD); cn != "0.00" {
 			parts = append(parts, "$"+cn)
 		}
+	}
+	if includeTail {
+		if lvl <= 2 && f.SpeedTPS >= 0.05 {
+			parts = append(parts, fmt.Sprintf("%.1ft/s", f.SpeedTPS))
+		}
+		if lvl <= 1 && f.DurMS > 0 {
+			parts = append(parts, FmtDuration(f.DurMS))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// perfTailSeg renders speed (t/s) and duration for clients that place them on
+// line 2. Duration yields at level 2; both drop at level 3+.
+func perfTailSeg(f *agent.Fields, lvl int) string {
+	if lvl > 2 {
+		return ""
+	}
+	var parts []string
+	if f.SpeedTPS >= 0.05 {
+		parts = append(parts, fmt.Sprintf("%.1ft/s", f.SpeedTPS))
 	}
 	if lvl <= 1 && f.DurMS > 0 {
 		parts = append(parts, FmtDuration(f.DurMS))
@@ -195,10 +263,10 @@ func perfSegAt(f *agent.Fields, lvl int) string {
 
 // perfTiers lists the usage segment from richest to plainest, without
 // duplicates, so the fit loop never tries the same string twice.
-func perfTiers(f *agent.Fields) []string {
-	out := make([]string, 0, 6)
-	for lvl := 0; lvl <= 5; lvl++ {
-		s := perfSegAt(f, lvl)
+func perfTiers(f *agent.Fields, includeTail bool) []string {
+	out := make([]string, 0, 7)
+	for lvl := 0; lvl <= 6; lvl++ {
+		s := perfSegAt(f, lvl, includeTail)
 		if len(out) > 0 && out[len(out)-1] == s {
 			continue
 		}
@@ -360,19 +428,19 @@ func layoutLine1(f *agent.Fields, disp, gitSeg, ctx, perf string, st Style, wt i
 // the credits segment costs three bytes for every two columns.
 func buildLine2(f *agent.Fields, st Style, wt int, bill Billing) string {
 	for lvl := 0; lvl <= 4; lvl++ {
-		line := line2At(f, lvl, wt, bill)
+		line := line2At(f, st, lvl, wt, bill)
 		if SegWidth(line) <= wt && (st.ByteLimit == 0 || ByteWidth(line) <= st.ByteLimit) {
 			return line
 		}
 	}
-	line := line2At(f, 4, wt, bill)
+	line := line2At(f, st, 4, wt, bill)
 	if st.ByteLimit > 0 && ByteWidth(line) > st.ByteLimit {
 		line = TruncHeadDual(line, wt, st.ByteLimit)
 	}
 	return line
 }
 
-func line2At(f *agent.Fields, lvl, wt int, bill Billing) string {
+func line2At(f *agent.Fields, st Style, lvl, wt int, bill Billing) string {
 	var parts []string
 
 	if b := billingSeg(bill, lvl); b != "" {
@@ -381,6 +449,16 @@ func line2At(f *agent.Fields, lvl, wt int, bill Billing) string {
 
 	if q := quotaSeg(f.Quotas, lvl); q != "" {
 		parts = append(parts, q)
+	}
+
+	if cu := OneLine(f.ChannelUsage); cu != "" && lvl <= 3 {
+		parts = append(parts, cu)
+	}
+
+	if st.PerfTailOnLine2 {
+		if pt := perfTailSeg(f, lvl); pt != "" {
+			parts = append(parts, pt)
+		}
 	}
 
 	// MCP follows the same degradation tier as the version: it is useful
