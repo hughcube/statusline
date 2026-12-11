@@ -98,14 +98,10 @@ func TestServeMCPHandshakeAndStatuslineRead(t *testing.T) {
 	text := envelope.Contents[0].Text
 	for _, want := range []string{
 		"~/Data/ms/ai-hook",
-		"statusline 优化",
-		"Ready",
-		"Full Access",
-		"13% used",
-		"DeepSeek-V4-Flash high",
-		"5h 23%",
-		"7d 41%",
-		"provider:deepseek",
+		"statusline",
+		"132.5K(13%)",
+		"DeepSeek-V4-Flash 1.0M high",
+		"23/41%",
 		"v0.177.1",
 	} {
 		if !strings.Contains(text, want) {
@@ -118,12 +114,36 @@ func TestServeMCPHandshakeAndStatuslineRead(t *testing.T) {
 }
 
 func TestServeIgnoresNotifications(t *testing.T) {
-	input := strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n")
+	input := strings.NewReader(
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+			`{"jsonrpc":"2.0","id":null,"method":"notifications/cancelled"}` + "\n",
+	)
 	var output bytes.Buffer
 	if err := Serve(input, &output, t.TempDir(), "test"); err != nil {
 		t.Fatal(err)
 	}
 	if output.Len() != 0 {
 		t.Fatalf("notification produced output: %q", output.String())
+	}
+}
+
+func TestServeInvalidStateReturnsInvalidParams(t *testing.T) {
+	input := strings.NewReader(
+		`{"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"` + ResourceURI + `","_meta":{"` + statuslineStateMeta + `":"not-an-object"}}}` + "\n",
+	)
+	var output bytes.Buffer
+	if err := Serve(input, &output, t.TempDir(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Error *struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &resp); err != nil {
+		t.Fatalf("bad JSON: %v (%s)", err, output.String())
+	}
+	if resp.Error == nil || resp.Error.Code != -32602 {
+		t.Fatalf("got error %+v, want -32602 invalid params", resp.Error)
 	}
 }
