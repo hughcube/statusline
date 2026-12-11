@@ -302,9 +302,10 @@ func TestContractOpenCode(t *testing.T) {
 		"1m30s",
 		"右侧栏改底栏",
 		"MCP×3",
-		"Gemini 4 Neon 1.0M high [plan]",
+		"Gemini 4 Neon 1.0M high",
 		"v2.5.1",
 	)
+	assertNotParts(t, out, "[plan]")
 	if strings.Contains(out, "\x1b[1G") {
 		t.Errorf("opencode must not emit CSI CHA cursor moves: %q", out)
 	}

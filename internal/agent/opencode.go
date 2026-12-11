@@ -42,9 +42,6 @@ func (OpenCode) Parse(p *Payload) *Fields {
 	f.Worktree = p.StrAny([]string{"workspace", "git_worktree"}, []string{"worktree", "name"}, []string{"git_worktree"})
 
 	f.Style = p.Str("output_style", "name")
-	if f.Style == "" {
-		f.Style = p.Str("agent", "name")
-	}
 
 	f.InTokens = p.Int("context_window", "total_input_tokens")
 	if f.InTokens == 0 {

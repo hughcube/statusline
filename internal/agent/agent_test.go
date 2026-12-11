@@ -268,7 +268,7 @@ func TestDetectAndParseOpenCode(t *testing.T) {
 	if f.Dir != "C:/fixture/project" || f.Worktree != "feat-oc" {
 		t.Fatalf("dir/worktree = %q/%q", f.Dir, f.Worktree)
 	}
-	if f.Model != "Gemini 4 Neon" || f.Effort != "high" || f.Style != "build" || f.Version != "2.5.1" {
+	if f.Model != "Gemini 4 Neon" || f.Effort != "high" || f.Style != "" || f.Version != "2.5.1" {
 		t.Fatalf("model/effort/style/version = %q/%q/%q/%q", f.Model, f.Effort, f.Style, f.Version)
 	}
 	if f.Session != "把右侧栏改成底栏" || f.SessionID != "ses_abc12345" {
