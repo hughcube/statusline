@@ -52,6 +52,7 @@ is one file plus one registry line.
 | Google Antigravity | yes | yes | quota groups `P` / `G` / `Argon`, animated state icon |
 | Claude Code | yes | — | `rate_limits` with reset times; DeepSeek balance |
 | OpenCode (V2) | yes | — | native TS adapter (`@hughcube/statusline`, parity-locked with Go) |
+| Codex CLI | experimental | — | MCP UI Tree provider via `statusline mcp` |
 | anything else | best effort | — | generic adapter |
 
 ## Features
@@ -140,6 +141,48 @@ OpenCode V2 (`~/.config/opencode/cli.json`, hides the right sidebar and mounts t
   ]
 }
 ```
+
+### Codex extension statusline (experimental)
+
+Codex 0.177.1 can render an MCP-backed status line when the
+`tui_extensions_statusline` feature is enabled. This is separate from the
+built-in `tui.status_line` item picker: Codex reads a JSON UI Tree from the
+`statusline` MCP tool instead of executing `statusline bar`.
+
+macOS / Linux:
+
+```toml
+[features]
+tui_extensions_statusline = true
+
+[tui]
+status_line = []
+status_line_provider = { server = "statusline", tool = "statusline" }
+
+[mcp_servers.statusline]
+command = "/Users/you/.agents/statusline"
+args = ["mcp"]
+```
+
+Windows:
+
+```toml
+[features]
+tui_extensions_statusline = true
+
+[tui]
+status_line = []
+status_line_provider = { server = "statusline", tool = "statusline" }
+
+[mcp_servers.statusline]
+command = "C:\\Users\\you\\.agents\\statusline.exe"
+args = ["mcp"]
+```
+
+Restart Codex after changing the configuration. The provider draws two logical
+rows: workspace/Git/state/context, then model/usage/limits/profile. Codex owns
+the final width fitting and truncation. The MCP feature is experimental and may
+change between Codex releases.
 
 ## DeepSeek balance
 

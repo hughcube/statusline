@@ -5,10 +5,12 @@
 //
 //	statusline bar   [--agent codebuddy|antigravity|opencode|claude|generic|auto] [--width N] [--format text|json] [--mcp] [--observe[=off]] [--debug]
 //	statusline title [--agent ...] [--debug]
+//	statusline mcp   [--debug]
 //	statusline init  <opencode|claude|codebuddy|antigravity|all> [--dry-run] [--uninstall] [--keep-sidebar] [--bin PATH] [--package SPEC]
 //	statusline --version
 //
-// Both subcommands read the host payload from stdin.
+// bar and title read the host payload from stdin; mcp serves the experimental
+// Codex extension statusline protocol over stdin/stdout.
 //
 // Debugging: build with "-tags diag" to get a binary that also writes every
 // frame to <cache>/statusline/diag/. See AGENTS.md for the full procedure.
@@ -26,6 +28,7 @@ import (
 	"github.com/hughcube/statusline/internal/app"
 	"github.com/hughcube/statusline/internal/billing"
 	"github.com/hughcube/statusline/internal/budget"
+	"github.com/hughcube/statusline/internal/codexstatusline"
 	"github.com/hughcube/statusline/internal/diag"
 	"github.com/hughcube/statusline/internal/gitstats"
 	"github.com/hughcube/statusline/internal/setup"
@@ -52,6 +55,8 @@ func main() {
 		os.Exit(runBar(os.Args[2:]))
 	case "title":
 		os.Exit(runTitle(os.Args[2:]))
+	case "mcp":
+		os.Exit(runMCP(os.Args[2:]))
 	case "init", "setup":
 		os.Exit(runInit(os.Args[2:]))
 	case "__gitcache":
@@ -90,6 +95,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, "statusline — agent status bar / terminal title\n\n"+
 		"  statusline bar   [--agent NAME] [--width N] [--format text|json] [--mcp] [--observe[=off]] [--debug]\n"+
 		"  statusline title [--agent NAME] [--debug]\n"+
+		"  statusline mcp   (experimental Codex MCP statusline provider)\n"+
 		"  statusline init  <opencode|claude|codebuddy|antigravity|all> [--dry-run] [--uninstall] [--keep-sidebar] [--bin PATH] [--package SPEC]\n"+
 		"  statusline --version\n\n"+
 		"agent: auto(default) | codebuddy | antigravity | opencode | claude | generic\n"+
@@ -340,6 +346,35 @@ func runTitle(args []string) int {
 		Output:     out,
 	})
 	fmt.Println(out)
+	return 0
+}
+
+func runMCP(args []string) int {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	debug := fs.Bool("debug", false, "log MCP lifecycle details to stderr")
+	fs.Usage = func() {
+		fmt.Fprint(os.Stderr, "Usage: statusline mcp [--debug]\n\n"+
+			"Run the experimental Codex extension statusline provider over MCP stdio.\n")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fs.Usage()
+		return 2
+	}
+	if *debug {
+		fmt.Fprintf(os.Stderr, "statusline mcp: provider=%s resource=%s version=%s\n",
+			codexstatusline.ToolName, codexstatusline.ResourceURI, versionString())
+	}
+	if err := codexstatusline.Serve(os.Stdin, os.Stdout, app.CacheDir(), versionString()); err != nil {
+		fmt.Fprintf(os.Stderr, "statusline mcp: %v\n", err)
+		return 1
+	}
 	return 0
 }
 

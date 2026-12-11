@@ -50,6 +50,7 @@ payload 通过 stdin 喂进来的新 Agent 上。
 | Google Antigravity | 是 | 是 | 配额组 `P` / `G` / `Argon`，状态图标带动效 |
 | Claude Code | 是 | — | `rate_limits`（含重置时间）+ DeepSeek 余额 |
 | OpenCode（V2） | 是 | — | 原生 TS 适配器（`@hughcube/statusline`，与 Go 逐字符风格对齐） |
+| Codex CLI | 实验性 | — | 通过 `statusline mcp` 提供 MCP UI Tree |
 | 其它 | 尽力而为 | — | generic 适配器 |
 
 ## 功能一览
@@ -137,6 +138,46 @@ OpenCode V2（`~/.config/opencode/cli.json`，隐藏右侧栏并将两行状态�
   ]
 }
 ```
+
+### Codex 扩展状态栏（实验性）
+
+Codex 0.177.1 在开启 `tui_extensions_statusline` 后，可以从 MCP 工具读取 JSON
+UI Tree 并渲染自定义状态栏。这条路径不同于内置的 `tui.status_line` 字段选择器：
+它不会执行 `statusline bar`，而是运行常驻的 `statusline mcp` provider。
+
+macOS / Linux：
+
+```toml
+[features]
+tui_extensions_statusline = true
+
+[tui]
+status_line = []
+status_line_provider = { server = "statusline", tool = "statusline" }
+
+[mcp_servers.statusline]
+command = "/Users/you/.agents/statusline"
+args = ["mcp"]
+```
+
+Windows：
+
+```toml
+[features]
+tui_extensions_statusline = true
+
+[tui]
+status_line = []
+status_line_provider = { server = "statusline", tool = "statusline" }
+
+[mcp_servers.statusline]
+command = "C:\\Users\\you\\.agents\\statusline.exe"
+args = ["mcp"]
+```
+
+修改后重启 Codex。第一行显示目录、Git、运行状态和上下文，第二行显示模型、Token、
+额度、身份和版本；最终宽度适配与省略号由 Codex 负责。该 MCP 接口目前是实验特性，
+后续 Codex 版本可能调整协议。
 
 ## DeepSeek 余额
 
