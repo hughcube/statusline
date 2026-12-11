@@ -6,7 +6,7 @@
 //	statusline bar   [--agent codebuddy|antigravity|opencode|claude|generic|auto] [--width N] [--format text|json] [--mcp] [--observe[=off]] [--debug]
 //	statusline title [--agent ...] [--debug]
 //	statusline mcp   [--debug]
-//	statusline init  <opencode|claude|codebuddy|antigravity|all> [--dry-run] [--uninstall] [--keep-sidebar] [--bin PATH] [--package SPEC]
+//	statusline init  <opencode|claude|codebuddy|antigravity|all> [--dry-run] [--uninstall] [--keep-sidebar] [--bin PATH] [--package SPEC] [--mcp[=false]] [--observe[=false]]
 //	statusline --version
 //
 // bar and title read the host payload from stdin; mcp serves the experimental
@@ -95,8 +95,8 @@ func usage() {
 	fmt.Fprint(os.Stderr, "statusline — agent status bar / terminal title\n\n"+
 		"  statusline bar   [--agent NAME] [--width N] [--format text|json] [--mcp] [--observe[=off]] [--debug]\n"+
 		"  statusline title [--agent NAME] [--debug]\n"+
-		"  statusline mcp   (experimental Codex MCP statusline provider)\n"+
-		"  statusline init  <opencode|claude|codebuddy|antigravity|all> [--dry-run] [--uninstall] [--keep-sidebar] [--bin PATH] [--package SPEC]\n"+
+		"  statusline mcp   [--debug]  (experimental Codex MCP statusline provider)\n"+
+		"  statusline init  <opencode|claude|codebuddy|antigravity|all> [--dry-run] [--uninstall] [--keep-sidebar] [--bin PATH] [--package SPEC] [--mcp[=false]] [--observe[=false]]\n"+
 		"  statusline --version\n\n"+
 		"agent: auto(default) | codebuddy | antigravity | opencode | claude | generic\n"+
 		"init targets: opencode (oc) | claude (cc) | codebuddy (cb) | antigravity (agy) | all\n"+
@@ -104,14 +104,10 @@ func usage() {
 }
 
 func runInit(args []string) int {
-	// Accept target either before or after flags (e.g. "init opencode --dry-run"
-	// or "init --dry-run opencode").
-	target := ""
-	flagArgs := args
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		target = args[0]
-		flagArgs = args[1:]
-	}
+	// Separate flags from positional targets so flags after the target (for
+	// example "init --bin /custom claude --dry-run") are never silently swallowed
+	// by flag.FlagSet stopping at the first non-flag argument.
+	flagArgs, positionals := splitInitArgs(args)
 
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	dryRun := fs.Bool("dry-run", false, "preview configuration changes without writing files")
@@ -120,8 +116,8 @@ func runInit(args []string) int {
 	binCmd := fs.String("bin", setup.DefaultBinCommand, "statusline command path written to hook configs")
 	pkgSpec := fs.String("package", setup.DefaultOpenCodePackage, "(opencode) npm package spec written to cli.json")
 	var mcpOpt, obsOpt optBoolFlag
-	fs.Var(&mcpOpt, "mcp", "override --mcp flag in generated hook command (true|false)")
-	fs.Var(&obsOpt, "observe", "override --observe flag in generated hook command (true|false)")
+	fs.Var(&mcpOpt, "mcp", "override --mcp flag in generated hook command (use --mcp=true|false)")
+	fs.Var(&obsOpt, "observe", "override --observe flag in generated hook command (use --observe=true|false)")
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, "Usage: statusline init <opencode|claude|codebuddy|antigravity|all> [flags]\n\n"+
 			"Configure one or all detected AI CLIs to use statusline.\n"+
@@ -134,13 +130,16 @@ func runInit(args []string) int {
 		}
 		return 2
 	}
-	if target == "" && fs.NArg() > 0 {
-		target = fs.Arg(0)
-	}
-	if target == "" {
+	positionals = append(positionals, fs.Args()...)
+	if len(positionals) == 0 {
 		fs.Usage()
 		return 2
 	}
+	if len(positionals) > 1 {
+		fmt.Fprintf(os.Stderr, "statusline init: unexpected arguments: %s (hint: use --flag=value for boolean overrides)\n", strings.Join(positionals[1:], " "))
+		return 2
+	}
+	target := positionals[0]
 
 	results, err := setup.Run(target, setup.Options{
 		BinCommand:  *binCmd,
@@ -151,11 +150,6 @@ func runInit(args []string) int {
 		MCP:         mcpOpt.ptr,
 		Observe:     obsOpt.ptr,
 	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "statusline init: %v\n", err)
-		return 1
-	}
-
 	for _, r := range results {
 		prefix := ""
 		if *dryRun && r.Action != "unchanged" && r.Action != "skipped" {
@@ -170,7 +164,38 @@ func runInit(args []string) int {
 			fmt.Println(r.Preview)
 		}
 	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "statusline init: %v\n", err)
+		return 1
+	}
 	return 0
+}
+
+func splitInitArgs(args []string) (flagArgs, positionals []string) {
+	takesValue := func(a string) bool {
+		switch a {
+		case "-bin", "--bin", "-package", "--package":
+			return true
+		}
+		return false
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			positionals = append(positionals, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flagArgs = append(flagArgs, a)
+			if takesValue(a) && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+			continue
+		}
+		positionals = append(positionals, a)
+	}
+	return flagArgs, positionals
 }
 
 // optBoolFlag records whether a boolean override was explicitly passed.

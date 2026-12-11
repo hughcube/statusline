@@ -2,13 +2,16 @@ name: CI & Publish
 
 on:
   push:
-    branches: ['main']
+    branches: ['main', 'master']
     tags: ['v*']
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: publish-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   test:

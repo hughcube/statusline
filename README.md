@@ -83,17 +83,18 @@ make cross      # all six release artifacts under dist/
 
 ## Configuration
 
-One-command setup (backs up existing files, merges losslessly, idempotent):
+One-command setup (backs up existing files, preserves unrelated keys, idempotent):
 
 ```bash
 ~/.agents/statusline init all          # configure every detected CLI on this machine
 ~/.agents/statusline init opencode     # hide sidebar + install @hughcube/statusline in cli.json
-~/.agents/statusline init codebuddy
-~/.agents/statusline init antigravity
-~/.agents/statusline init claude
+~/.agents/statusline init codebuddy    # alias: cb (enables --mcp --observe by default)
+~/.agents/statusline init antigravity  # alias: agy (enables --observe + title by default)
+~/.agents/statusline init claude       # alias: cc
 
-# Preview without writing, or remove:
+# Preview without writing, override flags, or remove:
 ~/.agents/statusline init opencode --dry-run
+~/.agents/statusline init codebuddy --mcp=false --observe=false
 ~/.agents/statusline init opencode --uninstall
 ```
 
@@ -180,9 +181,10 @@ args = ["mcp"]
 ```
 
 Restart Codex after changing the configuration. The provider draws two logical
-rows: workspace/Git/state/context, then model/usage/limits/profile. Codex owns
-the final width fitting and truncation. The MCP feature is experimental and may
-change between Codex releases.
+rows: workspace/Git, context usage, total tokens and thread title on line 1,
+then rate limits, model (with window/effort/fast) and CLI version right-aligned
+on line 2. Codex owns the final width fitting and truncation. The MCP feature is
+experimental and may change between Codex releases.
 
 ## DeepSeek balance
 
@@ -243,8 +245,9 @@ bar does not show daily or monthly spend.
 
 **Scope**
 
-Only Claude Code is wired today; `agent.Billable` is the extension point, so
-CodeBuddy / Antigravity can be added with one method.
+Claude Code (DeepSeek cash balance) and CodeBuddy (WorkBuddy credits + 24h
+expiring schedule) are wired today; `agent.Billable` is the extension point for
+adding other providers.
 
 ## Width contract
 

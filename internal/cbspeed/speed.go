@@ -40,9 +40,12 @@ package cbspeed
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +54,7 @@ import (
 
 const (
 	cacheSubdir  = "speed"
-	cacheVersion = 2
+	cacheVersion = 3
 
 	// coldTailBytes bounds the first read of a session transcript, which grows
 	// to megabytes as tool output is appended. maxChunkBytes bounds one
@@ -80,6 +83,8 @@ const (
 	maxDecodeTPS  = 800.0
 
 	cacheMaxAge    = 14 * 24 * time.Hour
+	cacheTmpMaxAge = time.Hour
+	pruneInterval  = time.Hour
 	cacheSoftLimit = 64
 )
 
@@ -132,15 +137,15 @@ type transcriptRow struct {
 // DecodeTPS turns one recorded call into a decode rate, or reports that the
 // call carries no measurable decode window.
 func DecodeTPS(c ModelCall) (float64, bool) {
-	if c.Out < 1 || c.DurMS < minDurationMS || c.TTFTMS < 0 {
+	if c.Out < 1 || c.DurMS < minDurationMS || !(c.TTFTMS >= 0) || math.IsInf(c.TTFTMS, 0) {
 		return 0, false
 	}
 	decodeMS := float64(c.DurMS) - c.TTFTMS
-	if decodeMS < minDecodeMS {
+	if !(decodeMS >= minDecodeMS) {
 		return 0, false
 	}
 	tps := float64(c.Out) * 1000.0 / decodeMS
-	if tps < minDecodeTPS || tps > maxDecodeTPS {
+	if !(tps >= minDecodeTPS && tps <= maxDecodeTPS) {
 		return 0, false
 	}
 	return tps, true
@@ -243,16 +248,22 @@ func LoadFromFile(cacheDir, sessionID, path string, allow func() bool) float64 {
 		return lastKnown(cached, haveCache)
 	}
 
-	tps, call, consumed := scanForward(buf, start, cached.TPS)
+	tps, call, consumed, found := scanForward(buf, start)
 	out := cacheEntry{
 		Version: cacheVersion, Path: path, Seal: readSeal(path, consumed), Offset: consumed, Size: size, Mtime: mtime,
-		TPS: tps, Out: call.Out, DurMS: call.DurMS, TTFTMS: int64(call.TTFTMS),
 		At: time.Now().UnixNano(),
 	}
-	if tps < minDecodeTPS {
+	if found {
+		out.TPS = tps
+		out.Out = call.Out
+		out.DurMS = call.DurMS
+		out.TTFTMS = int64(call.TTFTMS)
+	} else if !rewritten {
 		// No completed call in the appended bytes: a turn still streaming its
 		// first response, or rows that carry no provider call at all. Keep the
-		// previous reading instead of dropping the segment mid-turn.
+		// previous reading and its metadata instead of dropping the segment
+		// mid-turn. Rewritten files intentionally reset to 0 until a new call
+		// lands in the replacement transcript.
 		out.TPS = lastKnown(cached, haveCache)
 		if out.TPS >= minDecodeTPS {
 			out.Out, out.DurMS, out.TTFTMS = cached.Out, cached.DurMS, cached.TTFTMS
@@ -267,8 +278,8 @@ func LoadFromFile(cacheDir, sessionID, path string, allow func() bool) float64 {
 // trailing line is re-read by the next frame instead of being skipped. A
 // leading partial line (cold start in the middle of the file) is dropped
 // because it cannot start with '{'.
-func scanForward(buf []byte, base int64, previous float64) (float64, ModelCall, int64) {
-	tps, best := 0.0, ModelCall{}
+func scanForward(buf []byte, base int64) (float64, ModelCall, int64, bool) {
+	tps, best, found := 0.0, ModelCall{}, false
 	consumed := base
 	for {
 		idx := bytes.IndexByte(buf, '\n')
@@ -298,13 +309,10 @@ func scanForward(buf []byte, base int64, previous float64) (float64, ModelCall, 
 		// The last entry is the attempt that produced the message; an earlier
 		// one is a retry whose timing says nothing about this answer.
 		if v, ok := DecodeTPS(calls[len(calls)-1]); ok {
-			tps, best = v, calls[len(calls)-1]
+			tps, best, found = v, calls[len(calls)-1], true
 		}
 	}
-	if tps < minDecodeTPS {
-		return previous, ModelCall{}, consumed
-	}
-	return tps, best, consumed
+	return tps, best, consumed, found
 }
 
 // validTranscript accepts a payload path only when it really is this session's
@@ -373,8 +381,9 @@ func lastKnown(c cacheEntry, have bool) float64 {
 	return 0
 }
 
-// readSeal returns the sealBytes before offset as a string. An unreadable file
-// yields "", which simply means "no comparison possible".
+// readSeal hashes the sealBytes before offset. Hashing keeps cache files small,
+// never persists transcript text on disk, and avoids JSON UTF-8 replacement
+// mismatches when offset-sealBytes lands mid-rune.
 func readSeal(path string, offset int64) string {
 	n := int64(sealBytes)
 	if offset < n {
@@ -387,7 +396,8 @@ func readSeal(path string, offset int64) string {
 	if err != nil {
 		return ""
 	}
-	return string(b)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
 }
 
 func readRange(path string, start, n int64) ([]byte, error) {
@@ -435,29 +445,52 @@ func writeCache(path string, ent cacheEntry) {
 	pruneDir(dir)
 }
 
-// pruneDir stops the speed cache from growing one file per session forever. It
-// walks the directory only once the soft limit is crossed, so the common frame
-// pays nothing.
+// pruneDir stops the speed cache from growing one file per session forever and
+// sweeps orphaned temp files. Throttled to once per hour via a stamp file.
 func pruneDir(dir string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) <= cacheSoftLimit {
+	stamp := filepath.Join(dir, ".cb-prune")
+	now := time.Now()
+	if fi, err := os.Stat(stamp); err == nil && now.Sub(fi.ModTime()) < pruneInterval {
 		return
 	}
-	cutoff := time.Now().Add(-cacheMaxAge)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(stamp, nil, 0o644)
+	if len(entries) <= cacheSoftLimit {
+		// Still clean up old tmp files even under the soft limit.
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasPrefix(e.Name(), "cb-") || !strings.HasSuffix(e.Name(), ".tmp") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil || now.Sub(info.ModTime()) <= cacheTmpMaxAge {
+				continue
+			}
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+		return
+	}
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "cb-") || !strings.HasSuffix(e.Name(), ".json") {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "cb-") {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil || info.ModTime().After(cutoff) {
+		if err != nil {
 			continue
 		}
-		_ = os.Remove(filepath.Join(dir, e.Name()))
+		age := now.Sub(info.ModTime())
+		if strings.HasSuffix(e.Name(), ".tmp") && age > cacheTmpMaxAge {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		} else if strings.HasSuffix(e.Name(), ".json") && age > cacheMaxAge {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
 	}
 }
 
 func isSafeSessionID(sid string) bool {
-	if sid == "" || len(sid) > 128 {
+	if sid == "" || len(sid) > 128 || sid == "." || sid == ".." || strings.Contains(sid, "..") {
 		return false
 	}
 	for i := 0; i < len(sid); i++ {

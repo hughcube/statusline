@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/hughcube/statusline/internal/pathx"
 )
 
 const (
@@ -131,9 +133,11 @@ func fillDefaults(opts Options) Options {
 			opts.HomeDir = os.Getenv("HOME")
 		}
 	}
+	opts.HomeDir = pathx.Native(opts.HomeDir)
 	if strings.TrimSpace(opts.XDGConfigHome) == "" {
 		opts.XDGConfigHome = os.Getenv("XDG_CONFIG_HOME")
 	}
+	opts.XDGConfigHome = pathx.Native(opts.XDGConfigHome)
 	if strings.TrimSpace(opts.BinCommand) == "" {
 		opts.BinCommand = DefaultBinCommand
 	}
@@ -149,6 +153,8 @@ func applyOne(agent string, opts Options) (Result, error) {
 
 	raw, err := os.ReadFile(path)
 	existed := true
+	perm := os.FileMode(0o644)
+	writeTarget := path
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return res, fmt.Errorf("read %s: %w", path, err)
@@ -158,11 +164,22 @@ func applyOne(agent string, opts Options) (Result, error) {
 			res.Action = "unchanged"
 			return res, nil
 		}
+	} else {
+		if fi, serr := os.Stat(path); serr == nil {
+			perm = fi.Mode().Perm()
+		}
+		// Follow symlinks before writing so dotfiles-managed configs keep their
+		// symlink intact instead of being replaced with a regular file.
+		if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil && resolved != "" {
+			writeTarget = resolved
+		}
 	}
 
 	doc := map[string]any{}
 	if existed && len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(stripJSONC(raw), &doc); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(stripJSONC(raw)))
+		dec.UseNumber()
+		if err := dec.Decode(&doc); err != nil {
 			return res, fmt.Errorf("parse %s: %w (refusing to overwrite invalid JSON)", path, err)
 		}
 	}
@@ -170,23 +187,22 @@ func applyOne(agent string, opts Options) (Result, error) {
 		doc = map[string]any{}
 	}
 
-	beforeNorm, _ := json.Marshal(doc)
+	beforeNorm, _ := marshalCompact(doc)
 	var changed bool
 	if opts.Uninstall {
 		changed = removeAgent(agent, doc, opts)
 	} else {
 		changed = configureAgent(agent, doc, opts)
 	}
-	afterNorm, err := json.Marshal(doc)
+	afterNorm, err := marshalCompact(doc)
 	if err != nil {
 		return res, fmt.Errorf("encode %s: %w", path, err)
 	}
 
-	formatted, err := json.MarshalIndent(doc, "", "  ")
+	formatted, err := marshalPretty(doc)
 	if err != nil {
 		return res, fmt.Errorf("format %s: %w", path, err)
 	}
-	formatted = append(formatted, '\n')
 	res.Preview = string(formatted)
 
 	if existed && (!changed || bytes.Equal(beforeNorm, afterNorm)) {
@@ -209,12 +225,12 @@ func applyOne(agent string, opts Options) (Result, error) {
 
 	if existed {
 		bak := path + ".bak"
-		if err := writeAtomic(bak, raw); err != nil {
+		if err := writeAtomic(bak, raw, perm&0o600); err != nil {
 			return res, fmt.Errorf("backup %s: %w", bak, err)
 		}
 		res.BackupPath = bak
 	}
-	if err := writeAtomic(path, formatted); err != nil {
+	if err := writeAtomic(writeTarget, formatted, perm); err != nil {
 		return res, fmt.Errorf("write %s: %w", path, err)
 	}
 	return res, nil
@@ -242,7 +258,7 @@ func configureAgent(agent string, doc map[string]any, opts Options) bool {
 		}
 		doc["title"] = map[string]any{
 			"type":    "command",
-			"command": opts.BinCommand + " title --agent antigravity",
+			"command": quoteCommandBin(opts.BinCommand) + " title --agent antigravity",
 			"enabled": true,
 		}
 		return true
@@ -323,7 +339,7 @@ func removeAgent(agent string, doc map[string]any, opts Options) bool {
 }
 
 func barCommand(bin, agent string, mcp, observe bool) string {
-	parts := []string{bin, "bar", "--agent", agent}
+	parts := []string{quoteCommandBin(bin), "bar", "--agent", agent}
 	if mcp {
 		parts = append(parts, "--mcp")
 	}
@@ -331,6 +347,17 @@ func barCommand(bin, agent string, mcp, observe bool) string {
 		parts = append(parts, "--observe")
 	}
 	return strings.Join(parts, " ")
+}
+
+func quoteCommandBin(bin string) string {
+	b := strings.TrimSpace(bin)
+	if b == "" {
+		return DefaultBinCommand
+	}
+	if strings.ContainsAny(b, " \t") && !(strings.HasPrefix(b, `"`) && strings.HasSuffix(b, `"`)) {
+		return `"` + b + `"`
+	}
+	return b
 }
 
 func boolOr(p *bool, def bool) bool {
@@ -423,13 +450,54 @@ func dirExists(path string) bool {
 	return err == nil && st.IsDir()
 }
 
-func writeAtomic(path string, data []byte) error {
+func marshalCompact(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func marshalPretty(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func writeAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if perm == 0 {
+		perm = 0o644
+	}
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+	}
+	if _, err := f.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -485,8 +553,27 @@ func stripJSONC(b []byte) []byte {
 		out = append(out, c)
 	}
 	clean := make([]byte, 0, len(out))
+	inStr, esc = false, false
 	for i := 0; i < len(out); i++ {
-		if out[i] == ',' {
+		c := out[i]
+		if inStr {
+			clean = append(clean, c)
+			switch {
+			case esc:
+				esc = false
+			case c == '\\':
+				esc = true
+			case c == '"':
+				inStr = false
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = true
+			clean = append(clean, c)
+			continue
+		}
+		if c == ',' {
 			j := i + 1
 			for j < len(out) && (out[j] == ' ' || out[j] == '\t' || out[j] == '\r' || out[j] == '\n') {
 				j++
@@ -495,7 +582,7 @@ func stripJSONC(b []byte) []byte {
 				continue
 			}
 		}
-		clean = append(clean, out[i])
+		clean = append(clean, c)
 	}
 	return clean
 }

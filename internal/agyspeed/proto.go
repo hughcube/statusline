@@ -114,7 +114,7 @@ func decodeGenMetrics(br *blobReader, size int64) (genMetrics, bool) {
 		}
 		if field == 1 && wire == 2 {
 			ln, err := top.readVarint()
-			if err != nil || int64(ln) > top.rem {
+			if err != nil || ln > uint64(top.rem) {
 				return genMetrics{}, false
 			}
 			chat := &protoStream{br: br, rem: int64(ln)}
@@ -146,7 +146,7 @@ func decodeChatMetrics(chat *protoStream) (genMetrics, bool) {
 		switch {
 		case field == 4 && wire == 2: // usage (~130 bytes)
 			ln, err := chat.readVarint()
-			if err != nil || int64(ln) > chat.rem {
+			if err != nil || ln > uint64(chat.rem) {
 				return m, haveUsage && haveStream
 			}
 			if ln <= 4096 {
@@ -164,7 +164,7 @@ func decodeChatMetrics(chat *protoStream) (genMetrics, bool) {
 
 		case field == 11 && wire == 2: // ttft (google.protobuf.Duration, ~8 bytes)
 			ln, err := chat.readVarint()
-			if err != nil || int64(ln) > chat.rem {
+			if err != nil || ln > uint64(chat.rem) {
 				return m, haveUsage && haveStream
 			}
 			if ln <= 64 {
@@ -182,7 +182,7 @@ func decodeChatMetrics(chat *protoStream) (genMetrics, bool) {
 
 		case field == 12 && wire == 2: // streaming_duration (google.protobuf.Duration, ~8 bytes)
 			ln, err := chat.readVarint()
-			if err != nil || int64(ln) > chat.rem {
+			if err != nil || ln > uint64(chat.rem) {
 				return m, haveUsage && haveStream
 			}
 			if ln <= 64 {
@@ -241,6 +241,10 @@ func decodeUsageOutput(b []byte) (int64, bool) {
 
 // decodeDurationMS parses a google.protobuf.Duration (field 1 = seconds, field 2 = nanos).
 func decodeDurationMS(b []byte) (float64, bool) {
+	if len(b) == 0 {
+		// In proto3, a zero-valued Duration encodes as an empty message.
+		return 0, true
+	}
 	var sec, nanos int64
 	var seen bool
 	off := 0
@@ -309,7 +313,8 @@ func skipProtoWireBuf(b []byte, off int, wire uint64) (int, bool) {
 		return off + 8, true
 	case 2:
 		ln, n := readProtoVarintBuf(b[off:])
-		if n == 0 || uint64(off+n)+ln > uint64(len(b)) {
+		rem := len(b) - off - n
+		if n == 0 || rem < 0 || ln > uint64(rem) {
 			return 0, false
 		}
 		return off + n + int(ln), true

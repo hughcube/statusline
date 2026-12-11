@@ -105,17 +105,21 @@ export default Plugin.define({
 
     const getSessionTick = (sessionID: string) => {
       let pair = sessionTicks.get(sessionID)
-      if (!pair) {
-        if (sessionTicks.size >= MAX_SESSIONS) {
-          const oldest = sessionTicks.keys().next().value
-          if (oldest) {
-            sessionTicks.delete(oldest)
-            speedMap.delete(oldest)
-          }
-        }
-        pair = createSignal(0)
+      if (pair) {
+        // Refresh LRU position so active older sessions are not evicted.
+        sessionTicks.delete(sessionID)
         sessionTicks.set(sessionID, pair)
+        return pair
       }
+      if (sessionTicks.size >= MAX_SESSIONS) {
+        const oldest = sessionTicks.keys().next().value
+        if (oldest) {
+          sessionTicks.delete(oldest)
+          speedMap.delete(oldest)
+        }
+      }
+      pair = createSignal(0)
+      sessionTicks.set(sessionID, pair)
       return pair
     }
 
@@ -197,17 +201,21 @@ export default Plugin.define({
         return data && typeof data === "object" ? (data as SessionStatsLike) : null
       }
 
-      void Promise.all([
-        Promise.resolve(call({ from: dayFrom, tools: "none" })).then(unwrap).catch(() => null),
-        Promise.resolve(call({ from: monthFrom, tools: "none" })).then(unwrap).catch(() => null),
-      ])
-        .then(([d, m]) => {
-          if (d) setDayStats(d)
-          if (m) setMonthStats(m)
-        })
-        .finally(() => {
-          statsInFlight = false
-        })
+      try {
+        void Promise.all([
+          Promise.resolve(call({ from: dayFrom, tools: "none" })).then(unwrap).catch(() => null),
+          Promise.resolve(call({ from: monthFrom, tools: "none" })).then(unwrap).catch(() => null),
+        ])
+          .then(([d, m]) => {
+            if (d) setDayStats(d)
+            if (m) setMonthStats(m)
+          })
+          .finally(() => {
+            statsInFlight = false
+          })
+      } catch {
+        statsInFlight = false
+      }
     }
 
     const syncedLocs = new Set<string>()
@@ -215,11 +223,13 @@ export default Plugin.define({
       const key = loc?.directory ? `${loc.directory}::${loc.workspaceID ?? ""}` : "__default__"
       if (syncedLocs.has(key)) return
       syncedLocs.add(key)
-      void context.data.location.model.sync(loc).then(bumpAll).catch(() => {})
-      void context.data.location.provider.sync(loc).then(bumpAll).catch(() => {})
-      void context.data.location.integration.sync(loc).then(bumpAll).catch(() => {})
-      void context.data.location.vcs.sync(loc).then(bumpAll).catch(() => {})
-      void context.data.location.mcp.server.sync(loc).then(bumpAll).catch(() => {})
+      try {
+        void context.data.location.model.sync(loc).then(bumpAll).catch(() => {})
+        void context.data.location.provider.sync(loc).then(bumpAll).catch(() => {})
+        void context.data.location.integration.sync(loc).then(bumpAll).catch(() => {})
+        void context.data.location.vcs.sync(loc).then(bumpAll).catch(() => {})
+        void context.data.location.mcp.server.sync(loc).then(bumpAll).catch(() => {})
+      } catch {}
       if (loc?.directory) refreshGit(loc.directory, true)
     }
 
@@ -248,10 +258,12 @@ export default Plugin.define({
       if (!entry) {
         entry = { lastMsgID: msgID, samples: [], speed: 0, lastBump: 0 }
         speedMap.set(sid, entry)
-      } else if (msgID && entry.lastMsgID && entry.lastMsgID !== msgID) {
-        // Keep previous speed until the new step accumulates enough samples
+      } else if (msgID) {
+        if (entry.lastMsgID && entry.lastMsgID !== msgID) {
+          // Keep previous speed until the new step accumulates enough samples
+          entry.samples = []
+        }
         entry.lastMsgID = msgID
-        entry.samples = []
       }
       entry.samples.push({ t: now, weight })
       const cutoff = now - 5000
@@ -260,10 +272,13 @@ export default Plugin.define({
         const span = (entry.samples[entry.samples.length - 1].t - entry.samples[0].t) / 1000
         if (span > 0.15) {
           const totalWeight = entry.samples.reduce((sum, x) => sum + x.weight, 0)
-          entry.speed = totalWeight / span
-          if (now - entry.lastBump >= 150) {
-            entry.lastBump = now
-            bumpSession(sid)
+          const rate = totalWeight / span
+          if (Number.isFinite(rate) && rate >= 0.05 && rate <= 2000) {
+            entry.speed = rate
+            if (now - entry.lastBump >= 150) {
+              entry.lastBump = now
+              bumpSession(sid)
+            }
           }
         }
       }
@@ -273,6 +288,15 @@ export default Plugin.define({
       if (!sid) return
       const entry = speedMap.get(sid)
       if (entry) entry.samples = []
+    }
+
+    const resetSessionSpeed = (sid?: string) => {
+      if (!sid) return
+      const entry = speedMap.get(sid)
+      if (entry) {
+        entry.samples = []
+        entry.speed = 0
+      }
     }
 
     const unsubs = [
@@ -289,24 +313,32 @@ export default Plugin.define({
       }),
       context.data.on("session.execution.succeeded", (e: any) => {
         const sid = e?.data?.sessionID
-        resetSamplesOnly(sid)
+        resetSessionSpeed(sid)
         bumpSession(sid)
-        const dir = (sid ? (context.data.session.get(sid) as any)?.location?.directory : undefined) ?? defaultLoc?.directory
+        let dir = defaultLoc?.directory
+        if (sid) {
+          try {
+            dir = (context.data.session.get(sid) as any)?.location?.directory ?? dir
+          } catch {}
+        }
         if (dir) refreshGit(dir, true)
         refreshUsageLimits(false)
         refreshChannelStats(false)
       }),
       context.data.on("session.execution.failed", (e: any) => {
-        resetSamplesOnly(e?.data?.sessionID)
+        resetSessionSpeed(e?.data?.sessionID)
         bumpSession(e?.data?.sessionID)
       }),
       context.data.on("session.execution.interrupted", (e: any) => {
-        resetSamplesOnly(e?.data?.sessionID)
+        resetSessionSpeed(e?.data?.sessionID)
         bumpSession(e?.data?.sessionID)
       }),
       context.data.on("session.usage.recorded", (e: any) => bumpSession(e?.data?.sessionID)),
       context.data.on("session.message.content.updated", (e: any) => bumpSession(e?.data?.sessionID)),
-      context.data.on("session.model.selected", (e: any) => bumpSession(e?.data?.sessionID)),
+      context.data.on("session.model.selected", (e: any) => {
+        resetSessionSpeed(e?.data?.sessionID)
+        bumpSession(e?.data?.sessionID)
+      }),
       context.data.on("session.agent.selected", (e: any) => bumpSession(e?.data?.sessionID)),
       context.data.on("session.renamed", (e: any) => bumpSession(e?.data?.sessionID)),
       context.data.on("permission.asked", (e: any) => bumpSession(e?.data?.sessionID)),
@@ -325,7 +357,14 @@ export default Plugin.define({
       context.data.on("shell.deleted", bumpAll),
       context.data.on("experimental.job.updated" as any, bumpAll),
       context.data.on("session.created", bumpAll),
-      context.data.on("session.deleted", bumpAll),
+      context.data.on("session.deleted", (e: any) => {
+        const sid = e?.data?.sessionID ?? e?.data?.id
+        if (sid) {
+          sessionTicks.delete(sid)
+          speedMap.delete(sid)
+        }
+        bumpAll()
+      }),
       context.data.on("model.updated", bumpAll),
       context.data.on("provider.updated", bumpAll),
       context.data.on("integration.updated", bumpAll),
@@ -474,23 +513,27 @@ export default Plugin.define({
       try {
         childShortcut = context.keymap.shortcuts("session.child.first")[0] ?? ""
       } catch {}
-      const leftReserve =
+      const leftItemsWidth =
         (badges.runningJobs > 0 && childShortcut ? childShortcut.length + 1 : 0) +
         (badges.runningSubagents > 0 ? pluralLabel(badges.runningSubagents, "subagent").length + 3 : 0) +
         (badges.runningShells > 0 ? pluralLabel(badges.runningShells, "shell").length + 3 : 0) +
         (badges.runningScripts > 0 ? pluralLabel(badges.runningScripts, "script").length + 3 : 0) +
-        (badges.pendingApprovals > 0 ? 5 : 0) +
-        (badges.mcpIssues > 0 ? 7 : 0)
+        (badges.pendingApprovals > 0 ? String(badges.pendingApprovals).length + 4 : 0) +
+        (badges.mcpIssues > 0 ? String(badges.mcpIssues).length + 6 : 0)
+      const leftReserve = leftItemsWidth > 0 ? leftItemsWidth + 1 : 0
 
       // Line 1 uses full width; line 2 reserves space when clickable live controls are shown on the left.
       const line1Layout = buildLayout(fields, width, git, {}, {
         haikitAccount: process.env.HAIKIT_ACCOUNT,
       })
+      const line2Avail = width - leftReserve
       const line2Text =
         leftReserve > 0
-          ? buildLayout(fields, Math.max(20, width - leftReserve), git, {}, {
-              haikitAccount: process.env.HAIKIT_ACCOUNT,
-            }).line2
+          ? line2Avail < 20
+            ? ""
+            : buildLayout(fields, line2Avail, git, {}, {
+                haikitAccount: process.env.HAIKIT_ACCOUNT,
+              }).line2
           : line1Layout.line2
 
       return {
@@ -529,10 +572,12 @@ export default Plugin.define({
         if (sid) {
           const [readTick] = getSessionTick(sid)
           readTick()
-          const ses = context.data.session.get(sid) as { location?: { directory?: string } } | undefined
-          if (ses?.location) syncLocationOnce(ses.location)
-          const dir = ses?.location?.directory
-          if (dir) refreshGit(dir, false)
+          try {
+            const ses = context.data.session.get(sid) as { location?: { directory?: string } } | undefined
+            if (ses?.location) syncLocationOnce(ses.location)
+            const dir = ses?.location?.directory
+            if (dir) refreshGit(dir, false)
+          } catch {}
         }
       })
 
@@ -559,8 +604,8 @@ export default Plugin.define({
           paddingRight={1}
           onSizeChange={function (this: { width?: number }) {
             const w = Math.floor(this?.width ?? 0)
-            if (w >= 24) {
-              const inner = Math.max(20, w - 3)
+            if (w >= 12) {
+              const inner = Math.max(12, w - 3)
               if (inner !== boxWidth()) {
                 queueMicrotask(() => setBoxWidth(inner))
               }
@@ -635,8 +680,12 @@ export default Plugin.define({
         makeSlotClaim(placement, "prompt.footer", (props: { sessionID?: string }) => {
           const activeSessionID = () => {
             if (props?.sessionID) return props.sessionID
-            const route = context.ui.router.current()
-            return route?.type === "session" ? route.sessionID : undefined
+            try {
+              const route = context.ui.router.current()
+              return route?.type === "session" ? route.sessionID : undefined
+            } catch {
+              return undefined
+            }
           }
           return <FooterBar sessionID={activeSessionID()} />
         }),
@@ -653,10 +702,17 @@ export default Plugin.define({
 
     return () => {
       process.stdout.off?.("resize", onResize)
-      for (const unsub of slotUnsubs) unsub()
-      for (const unsub of unsubs) unsub()
+      for (const unsub of slotUnsubs) {
+        if (typeof unsub === "function") unsub()
+      }
+      for (const unsub of unsubs) {
+        if (typeof unsub === "function") unsub()
+      }
       speedMap.clear()
       sessionTicks.clear()
+      gitLastProbe.clear()
+      gitInFlight.clear()
+      syncedLocs.clear()
     }
   },
 })

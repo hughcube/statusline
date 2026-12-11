@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -158,5 +159,18 @@ func TestRunInitCommandDryRunAndTargetOrder(t *testing.T) {
 	}
 	if code := runInit([]string{"unknown-cli"}); code != 1 {
 		t.Fatalf("runInit(unknown-cli) = %d, want 1", code)
+	}
+	// Interleaved flags after the target (especially --dry-run) must never be
+	// silently swallowed into positional args and trigger a real write.
+	if code := runInit([]string{"--bin", "/custom/statusline", "claude", "--dry-run"}); code != 0 {
+		t.Fatalf("runInit(--bin ... claude --dry-run) = %d, want 0", code)
+	}
+	if _, err := os.Stat(home + "/.claude/settings.json"); !os.IsNotExist(err) {
+		t.Fatalf("--dry-run after target was ignored and wrote config: %v", err)
+	}
+	// Space-separated boolean override ("--mcp false") must fail cleanly instead
+	// of treating "false" as an extra positional arg and enabling --mcp.
+	if code := runInit([]string{"claude", "--mcp", "false"}); code != 2 {
+		t.Fatalf("runInit(claude --mcp false) = %d, want 2", code)
 	}
 }
