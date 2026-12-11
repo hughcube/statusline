@@ -314,7 +314,6 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
     lastAssistant && typeof lastAssistant.time?.created === "number" && !lastAssistant.time?.completed,
   )
   let durMS = 0
-  let speedTPS = snap.streamingSpeedTPS ?? 0
   if (isStreaming && typeof lastAssistant?.time?.created === "number") {
     durMS = Math.max(0, snap.nowTs - lastAssistant.time.created)
   } else if (
@@ -323,9 +322,28 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
     targetMsg.time.completed > targetMsg.time.created
   ) {
     durMS = targetMsg.time.completed - targetMsg.time.created
+  }
+
+  let speedTPS = typeof snap.streamingSpeedTPS === "number" && snap.streamingSpeedTPS >= 0.05 ? snap.streamingSpeedTPS : 0
+  if (speedTPS === 0) {
+    // Fall back to the most recent completed assistant message that produced
+    // output/reasoning tokens so t/s does not vanish on pure tool-call turns.
     const produced = turnOut + turnReasoning
-    if (produced > 0 && durMS > 0) {
+    if (!isStreaming && produced > 0 && durMS > 0) {
       speedTPS = (produced / durMS) * 1000
+    } else {
+      let bestTs = -1
+      for (const m of assistants) {
+        const c = m.time?.created
+        const end = m.time?.completed
+        if (typeof c !== "number" || typeof end !== "number" || end <= c) continue
+        const p = (m.tokens?.output ?? 0) + (m.tokens?.reasoning ?? 0)
+        if (p <= 0) continue
+        if (c >= bestTs) {
+          bestTs = c
+          speedTPS = (p / (end - c)) * 1000
+        }
+      }
     }
   }
 

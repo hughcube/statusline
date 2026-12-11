@@ -44,7 +44,7 @@ function readOptions(raw: Record<string, unknown> | undefined): PluginOptions {
 function readTerminalWidth(context: Context): number {
   const r = context.renderer as unknown as { width?: number; cols?: number; terminalWidth?: number } | undefined
   const w = r?.width ?? r?.cols ?? r?.terminalWidth ?? process.stdout.columns ?? 120
-  return Math.max(24, Math.floor(w) - 6)
+  return Math.max(24, Math.floor(w) - 8)
 }
 
 function usageColor(theme: Context["theme"], pct: number): ColorInput {
@@ -88,6 +88,7 @@ export default Plugin.define({
 
     const [globalTick, setGlobalTick] = createSignal(0)
     const [termWidth, setTermWidth] = createSignal(readTerminalWidth(context))
+    const [boxWidth, setBoxWidth] = createSignal<number | null>(null)
     const [usageLimits, setUsageLimits] = createSignal<UsageLimitsLike | null>(null)
     const [dayStats, setDayStats] = createSignal<SessionStatsLike | null>(null)
     const [monthStats, setMonthStats] = createSignal<SessionStatsLike | null>(null)
@@ -233,47 +234,62 @@ export default Plugin.define({
     }
     process.stdout.on?.("resize", onResize)
 
-    const unsubs = [
-      context.data.on("session.text.delta", (event: any) => {
-        const sid = event?.data?.sessionID
-        const delta = event?.data?.delta ?? ""
-        if (!sid || !delta) return
-        let weight = 0
-        for (let i = 0; i < delta.length; i++) {
-          weight += delta.charCodeAt(i) > 0x2e80 ? 0.8 : 0.25
-        }
-        const now = Date.now()
-        let entry = speedMap.get(sid)
-        if (!entry || entry.lastMsgID !== event.data.assistantMessageID) {
-          entry = { lastMsgID: event.data.assistantMessageID, samples: [], speed: 0, lastBump: 0 }
-          speedMap.set(sid, entry)
-        }
-        entry.samples.push({ t: now, weight })
-        const cutoff = now - 5000
-        while (entry.samples.length && entry.samples[0].t < cutoff) entry.samples.shift()
-        if (entry.samples.length >= 2) {
-          const span = (entry.samples[entry.samples.length - 1].t - entry.samples[0].t) / 1000
-          if (span > 0.2) {
-            const totalWeight = entry.samples.reduce((sum, x) => sum + x.weight, 0)
-            entry.speed = totalWeight / span
-            if (now - entry.lastBump >= 150) {
-              entry.lastBump = now
-              bumpSession(sid)
-            }
+    const recordDelta = (event: any) => {
+      const sid = event?.data?.sessionID
+      const delta = event?.data?.delta ?? event?.data?.text ?? ""
+      if (!sid || typeof delta !== "string" || !delta) return
+      let weight = 0
+      for (let i = 0; i < delta.length; i++) {
+        weight += delta.charCodeAt(i) > 0x2e80 ? 0.8 : 0.25
+      }
+      const now = Date.now()
+      const msgID = String(event?.data?.assistantMessageID ?? event?.data?.messageID ?? "")
+      let entry = speedMap.get(sid)
+      if (!entry) {
+        entry = { lastMsgID: msgID, samples: [], speed: 0, lastBump: 0 }
+        speedMap.set(sid, entry)
+      } else if (msgID && entry.lastMsgID && entry.lastMsgID !== msgID) {
+        // Keep previous speed until the new step accumulates enough samples
+        entry.lastMsgID = msgID
+        entry.samples = []
+      }
+      entry.samples.push({ t: now, weight })
+      const cutoff = now - 5000
+      while (entry.samples.length && entry.samples[0].t < cutoff) entry.samples.shift()
+      if (entry.samples.length >= 2) {
+        const span = (entry.samples[entry.samples.length - 1].t - entry.samples[0].t) / 1000
+        if (span > 0.15) {
+          const totalWeight = entry.samples.reduce((sum, x) => sum + x.weight, 0)
+          entry.speed = totalWeight / span
+          if (now - entry.lastBump >= 150) {
+            entry.lastBump = now
+            bumpSession(sid)
           }
         }
-      }),
+      }
+    }
+
+    const resetSamplesOnly = (sid?: string) => {
+      if (!sid) return
+      const entry = speedMap.get(sid)
+      if (entry) entry.samples = []
+    }
+
+    const unsubs = [
+      context.data.on("session.text.delta", recordDelta),
+      context.data.on("session.reasoning.delta" as any, recordDelta),
+      context.data.on("session.tool.input.delta" as any, recordDelta),
       context.data.on("session.execution.started", (e: any) => {
-        speedMap.delete(e?.data?.sessionID)
+        resetSamplesOnly(e?.data?.sessionID)
         bumpSession(e?.data?.sessionID)
       }),
       context.data.on("session.step.ended", (e: any) => {
-        speedMap.delete(e?.data?.sessionID)
+        resetSamplesOnly(e?.data?.sessionID)
         bumpSession(e?.data?.sessionID)
       }),
       context.data.on("session.execution.succeeded", (e: any) => {
         const sid = e?.data?.sessionID
-        speedMap.delete(sid)
+        resetSamplesOnly(sid)
         bumpSession(sid)
         const dir = (sid ? (context.data.session.get(sid) as any)?.location?.directory : undefined) ?? defaultLoc?.directory
         if (dir) refreshGit(dir, true)
@@ -281,11 +297,11 @@ export default Plugin.define({
         refreshChannelStats(false)
       }),
       context.data.on("session.execution.failed", (e: any) => {
-        speedMap.delete(e?.data?.sessionID)
+        resetSamplesOnly(e?.data?.sessionID)
         bumpSession(e?.data?.sessionID)
       }),
       context.data.on("session.execution.interrupted", (e: any) => {
-        speedMap.delete(e?.data?.sessionID)
+        resetSamplesOnly(e?.data?.sessionID)
         bumpSession(e?.data?.sessionID)
       }),
       context.data.on("session.usage.recorded", (e: any) => bumpSession(e?.data?.sessionID)),
@@ -453,7 +469,7 @@ export default Plugin.define({
         branch: vcsBranch || cachedGit.branch,
       }
 
-      const width = termWidth()
+      const width = boxWidth() ?? termWidth()
       let childShortcut = ""
       try {
         childShortcut = context.keymap.shortcuts("session.child.first")[0] ?? ""
@@ -536,8 +552,22 @@ export default Plugin.define({
       })
 
       return (
-        <box flexDirection="column" width="100%" paddingLeft={1} paddingRight={1}>
-          <box flexDirection="row" justifyContent="space-between" width="100%">
+        <box
+          flexDirection="column"
+          width="100%"
+          paddingLeft={1}
+          paddingRight={1}
+          onSizeChange={function (this: { width?: number }) {
+            const w = Math.floor(this?.width ?? 0)
+            if (w >= 24) {
+              const inner = Math.max(20, w - 3)
+              if (inner !== boxWidth()) {
+                queueMicrotask(() => setBoxWidth(inner))
+              }
+            }
+          }}
+        >
+          <box flexDirection="row" justifyContent="space-between" width="100%" gap={1}>
             <text fg={context.theme.text.base} wrapMode="none">{state().layout.line1Left}</text>
             <Show when={state().layout.line1Right.length > 0}>
               <text fg={usageColor(context.theme, state().layout.usedPct)} wrapMode="none">
