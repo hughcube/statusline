@@ -1,6 +1,6 @@
 {
   "name": "@hughcube/statusline",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "Shared TypeScript statusline renderer, cache readers, and host adapters (parity-locked with the Go binary)",
   "keywords": [
     "statusline",
