@@ -65,7 +65,9 @@ export interface RenderLayout {
 export interface RenderOptions {
   homeDir?: string
   haikitAccount?: string
-  perfTailOnLine2?: boolean
+  // There is deliberately no "where does the speed go" option: the rate is
+  // drawn on line 2 in front of the model for every client, and line 1 never
+  // carries it. See internal/render/bar.go in the Go tree.
 }
 
 const GLYPHS = new Set([
@@ -368,7 +370,7 @@ function contextSegWithPct(f: RenderFields): [string, number] {
   return [`${fmtTokens(used)}(${pct}%)`, pct]
 }
 
-function perfSegAt(f: RenderFields, lvl: number, includeTail: boolean): string {
+function perfSegAt(f: RenderFields, lvl: number): string {
   const parts = [`In:${fmtTokens(f.inTokens ?? 0)} Out:${fmtTokens(f.outTokens ?? 0)}`]
   if (lvl <= 5 && (f.cacheRead ?? 0) > 0) {
     parts[0] += ` Cache:${fmtTokens(f.cacheRead!)}`
@@ -380,29 +382,21 @@ function perfSegAt(f: RenderFields, lvl: number, includeTail: boolean): string {
     const cn = f.costUSD!.toFixed(2)
     if (cn !== "0.00") parts.push(`$${cn}`)
   }
-  if (includeTail) {
-    if (lvl <= 2 && (f.speedTPS ?? 0) >= 0.05) {
-      parts.push(`${f.speedTPS!.toFixed(1)}t/s`)
-    }
-    if (lvl <= 1 && (f.durMS ?? 0) > 0) {
-      parts.push(fmtDuration(f.durMS!))
-    }
+  if (lvl <= 1 && (f.durMS ?? 0) > 0) {
+    parts.push(fmtDuration(f.durMS!))
   }
   return parts.join(" ")
 }
 
 function perfTailSeg(f: RenderFields, lvl: number): string {
-  if (lvl > 2) return ""
-  const parts: string[] = []
-  if ((f.speedTPS ?? 0) >= 0.05) parts.push(`${f.speedTPS!.toFixed(1)}t/s`)
-  if (lvl <= 1 && (f.durMS ?? 0) > 0) parts.push(fmtDuration(f.durMS!))
-  return parts.join(" ")
+  if (lvl > 2 || (f.speedTPS ?? 0) < 0.05) return ""
+  return `${f.speedTPS!.toFixed(1)}t/s`
 }
 
-function perfTiers(f: RenderFields, includeTail: boolean): string[] {
+function perfTiers(f: RenderFields): string[] {
   const out: string[] = []
   for (let lvl = 0; lvl <= 6; lvl++) {
-    const s = perfSegAt(f, lvl, includeTail)
+    const s = perfSegAt(f, lvl)
     if (out.length > 0 && out[out.length - 1] === s) continue
     out.push(s)
   }
@@ -530,7 +524,6 @@ function line2At(
   lvl: number,
   wt: number,
   bill: RenderBilling,
-  perfTailOnLine2: boolean,
   haikitAccount?: string,
 ): string {
   const parts: string[] = []
@@ -540,10 +533,8 @@ function line2At(
   if (q) parts.push(q)
   const cu = oneLine(f.channelUsage ?? "")
   if (cu && lvl <= 3) parts.push(cu)
-  if (perfTailOnLine2) {
-    const pt = perfTailSeg(f, lvl)
-    if (pt) parts.push(pt)
-  }
+  const pt = perfTailSeg(f, lvl)
+  if (pt) parts.push(pt)
   if ((f.mcpEnabled ?? 0) > 0 && lvl <= 2) {
     parts.push(`MCP×${f.mcpEnabled}`)
   }
@@ -568,14 +559,13 @@ function buildLine2(
   f: RenderFields,
   wt: number,
   bill: RenderBilling,
-  perfTailOnLine2: boolean,
   haikitAccount?: string,
 ): string {
   for (let lvl = 0; lvl <= 4; lvl++) {
-    const line = line2At(f, lvl, wt, bill, perfTailOnLine2, haikitAccount)
+    const line = line2At(f, lvl, wt, bill, haikitAccount)
     if (segWidth(line) <= wt) return line
   }
-  return line2At(f, 4, wt, bill, perfTailOnLine2, haikitAccount)
+  return line2At(f, 4, wt, bill, haikitAccount)
 }
 
 function sessionLabel(f: RenderFields): string {
@@ -630,7 +620,6 @@ export function buildLayout(
     expiring: oneLine(rawBill.expiring ?? ""),
   }
   const wt = Math.max(20, Math.trunc(probeW))
-  const perfTailOnLine2 = opts.perfTailOnLine2 !== false
   const home = opts.homeDir ?? (process.env.USERPROFILE || process.env.HOME || "")
   const disp = oneLine(displayPath(f.dir ?? "", home))
   const gitSeg = gitSegment(git, f.worktree ?? "")
@@ -639,7 +628,7 @@ export function buildLayout(
   let l1l = ""
   let l1r = ""
   let gap = 1
-  for (const perf of perfTiers(f, !perfTailOnLine2)) {
+  for (const perf of perfTiers(f)) {
     ;[l1l, l1r, gap] = layoutLine1(f, disp, gitSeg, ctx, perf, wt)
     if (segWidth(l1l) + gap + segWidth(l1r) <= wt) break
   }
@@ -655,7 +644,7 @@ export function buildLayout(
     if (segWidth(l1l) > wt - 1) l1l = truncTail(l1l, wt - 1)
   }
 
-  const l2 = buildLine2(f, wt, bill, perfTailOnLine2, opts.haikitAccount)
+  const l2 = buildLine2(f, wt, bill, opts.haikitAccount)
   return {
     width: probeW,
     container: wt,

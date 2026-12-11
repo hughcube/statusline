@@ -188,9 +188,13 @@ for (const tc of PARITY_CASES) {
     assert.equal(tsRes.line1Right, goRes.line1.right, "line1_right mismatch")
     assert.equal(tsRes.line2, goRes.line2, "line2 mismatch")
     assert.equal(tsRes.usedPct, goRes.meta.used_pct, "used_pct mismatch")
+    // The decode rate has exactly one home: line 2, in front of the model. The
+    // session duration stays with the token counters on line 1 and never moves.
+    assert.doesNotMatch(tsRes.line1Right, /t\/s/, "line 1 must never carry the rate")
+    assert.doesNotMatch(tsRes.line2, /\d+[hm]\d+m?s/, "line 2 must not carry the duration")
     if (tc.width >= 180) {
-      assert.doesNotMatch(tsRes.line1Right, /t\/s|1m30s/, "speed/duration should live on line 2")
-      assert.match(tsRes.line2, /62\.4t\/s 1m30s/, "line 2 should carry speed and duration")
+      assert.match(tsRes.line2, /62\.4t\/s \| /, "line 2 carries the rate before the model")
+      assert.match(tsRes.line1Right, /1m30s/, "line 1 keeps the duration")
     }
   })
 }
