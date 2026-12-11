@@ -1,0 +1,32 @@
+{
+  "separators": {
+    "segment": " | ",
+    "git_items": "/",
+    "quota_pair": "/",
+    "quota_label": "·",
+    "ellipsis": "…",
+    "worktree_prefix": "wt:",
+    "mcp_prefix": "MCP×",
+    "version_prefix": "v"
+  },
+  "plan_names": {
+    "Google AI Pro": "Pro",
+    "Google AI Ultra": "Ultra",
+    "Google AI Ultra 5x": "Ultra 5x",
+    "Google AI Ultra 20x": "Ultra 20x",
+    "Google AI Plus": "Plus",
+    "Google AI Pro plan": "Google Pro",
+    "Google AI Ultra plan": "Google Ultra",
+    "Google AI Plus plan": "Google Plus",
+    "OpenCode Go": "OpenCode Go"
+  },
+  "trial_suffix": "T",
+  "effort_words": [
+    "high",
+    "low",
+    "medium",
+    "minimal",
+    "max",
+    "xhigh"
+  ]
+}

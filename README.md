@@ -51,6 +51,7 @@ is one file plus one registry line.
 | CodeBuddy / WorkBuddy | yes | — | window usage from `used_percentage`, byte-budget aware |
 | Google Antigravity | yes | yes | quota groups `P` / `G` / `Argon`, animated state icon |
 | Claude Code | yes | — | `rate_limits` with reset times; DeepSeek balance |
+| OpenCode (V2) | yes | — | native TS adapter (`@hughcube/statusline`, parity-locked with Go) |
 | anything else | best effort | — | generic adapter |
 
 ## Features
@@ -107,6 +108,20 @@ Claude Code:
 ```json
 {
   "statusLine": { "type": "command", "command": "~/.agents/statusline bar --agent claude" }
+}
+```
+
+OpenCode V2 (`~/.config/opencode/cli.json`, hides the right sidebar and mounts the two-line status bar in the bottom footer):
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "session": {
+    "sidebar": "hide"
+  },
+  "plugins": [
+    "@hughcube/statusline"
+  ]
 }
 ```
 

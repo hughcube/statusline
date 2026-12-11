@@ -228,3 +228,81 @@ func TestClaudeDetectRejectsForeignPayload(t *testing.T) {
 		t.Fatalf("codex hook payload 不得被判成 claude, got %s", a.Name())
 	}
 }
+
+func TestDetectAndParseOpenCode(t *testing.T) {
+	raw := []byte(`{
+		"product": "opencode",
+		"session_id": "ses_abc12345",
+		"session_name": "把右侧栏改成底栏",
+		"workspace": {"current_dir": "C:/fixture/project", "git_worktree": "feat-oc"},
+		"model": {"id": "gemini-4-neon", "display_name": "Gemini 4 Neon", "variant": "high"},
+		"agent": {"name": "build"},
+		"version": "2.5.1",
+		"context_window": {
+			"context_window_size": 1000000,
+			"total_input_tokens": 120000,
+			"total_output_tokens": 8500,
+			"current_usage": {
+				"input_tokens": 3000,
+				"output_tokens": 1200,
+				"cache_read_input_tokens": 95000,
+				"cache_creation_input_tokens": 4200
+			},
+			"used_percentage": 14.3
+		},
+		"cost": {"total_cost_usd": 0.38, "total_duration_ms": 65000},
+		"mcp": {"enabled": 3},
+		"rate_limits": {
+			"five_hour": {"used_percentage": 18.9, "resets_at": 1762473600},
+			"seven_day": {"used_percentage": 42.1, "resets_at": 1762992000}
+		}
+	}`)
+	p := Parse(raw)
+	if a := Detect(p); a.Name() != "opencode" {
+		t.Fatalf("Detect = %s, want opencode", a.Name())
+	}
+	if a := Resolve("oc", p); a.Name() != "opencode" {
+		t.Fatalf("Resolve(oc) = %s, want opencode", a.Name())
+	}
+	f := OpenCode{}.Parse(p)
+	if f.Dir != "C:/fixture/project" || f.Worktree != "feat-oc" {
+		t.Fatalf("dir/worktree = %q/%q", f.Dir, f.Worktree)
+	}
+	if f.Model != "Gemini 4 Neon" || f.Effort != "high" || f.Style != "build" || f.Version != "2.5.1" {
+		t.Fatalf("model/effort/style/version = %q/%q/%q/%q", f.Model, f.Effort, f.Style, f.Version)
+	}
+	if f.Session != "把右侧栏改成底栏" || f.SessionID != "ses_abc12345" {
+		t.Fatalf("session = %q (%q)", f.Session, f.SessionID)
+	}
+	if f.InTokens != 120000 || f.OutTokens != 8500 || f.CacheRead != 95000 || f.CacheCreate != 4200 || f.CtxSize != 1000000 {
+		t.Fatalf("tokens mismatch: %+v", f)
+	}
+	if f.UsedPct == nil || *f.UsedPct != 14.3 {
+		t.Fatalf("UsedPct = %v, want 14.3", f.UsedPct)
+	}
+	if f.MCPEnabled != 3 {
+		t.Fatalf("MCPEnabled = %d, want 3", f.MCPEnabled)
+	}
+	if len(f.Quotas) != 1 || f.Quotas[0].Used5 != 18 || f.Quotas[0].Used7 != 42 {
+		t.Fatalf("Quotas = %+v", f.Quotas)
+	}
+}
+
+func TestOpenCodeIgnoresDefaultVariantAndRawSessionID(t *testing.T) {
+	raw := []byte(`{
+		"product": "opencode",
+		"session_id": "ses_999",
+		"session_name": "ses_999",
+		"model": {"id": "claude-sonnet", "variant": "default"}
+	}`)
+	f := OpenCode{}.Parse(Parse(raw))
+	if f.Session != "" {
+		t.Fatalf("Session should ignore raw session_id, got %q", f.Session)
+	}
+	if f.Effort != "" {
+		t.Fatalf("Effort should ignore default variant, got %q", f.Effort)
+	}
+	if f.Model != "claude-sonnet" {
+		t.Fatalf("Model fallback = %q, want claude-sonnet", f.Model)
+	}
+}

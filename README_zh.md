@@ -49,6 +49,7 @@ payload 通过 stdin 喂进来的新 Agent 上。
 | CodeBuddy / WorkBuddy | 是 | — | 窗口占用取 `used_percentage`，按字节预算裁切 |
 | Google Antigravity | 是 | 是 | 配额组 `P` / `G` / `Argon`，状态图标带动效 |
 | Claude Code | 是 | — | `rate_limits`（含重置时间）+ DeepSeek 余额 |
+| OpenCode（V2） | 是 | — | 原生 TS 适配器（`@hughcube/statusline`，与 Go 逐字符风格对齐） |
 | 其它 | 尽力而为 | — | generic 适配器 |
 
 ## 功能一览
@@ -104,6 +105,20 @@ Claude Code：
 ```json
 {
   "statusLine": { "type": "command", "command": "~/.agents/statusline bar --agent claude" }
+}
+```
+
+OpenCode V2（`~/.config/opencode/cli.json`，隐藏右侧栏并将两行状态栏挂载到底栏）：
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "session": {
+    "sidebar": "hide"
+  },
+  "plugins": [
+    "@hughcube/statusline"
+  ]
 }
 ```
 

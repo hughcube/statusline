@@ -343,3 +343,45 @@ func TestCountCachedBudgetKeepsStaleRecord(t *testing.T) {
 		t.Fatalf("预算充足时必须重算, enabled=%d", enabled)
 	}
 }
+
+func TestOpenCodeLayeringAndJSONC(t *testing.T) {
+	home := homeDirFixture(t)
+	xdg := filepath.Join(home, "xdg")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	dir := filepath.Join(home, "repo")
+
+	// Global V2 config: alpha on, beta disabled, gamma on.
+	write(t, filepath.Join(xdg, "opencode", "opencode.jsonc"), `{
+		// global opencode v2 config
+		"mcp": {
+			"servers": {
+				"alpha": {"type": "remote", "url": "https://a.example.com"},
+				"beta":  {"type": "local", "command": ["x"], "disabled": true},
+				"gamma": {"type": "local", "command": ["g"]},
+			},
+		},
+	}`)
+	// Direct project config: disables gamma (V1-style enabled:false), adds delta.
+	write(t, filepath.Join(dir, "opencode.json"), `{
+		"mcp": {
+			"servers": {
+				"gamma": {"type": "local", "command": ["g"], "enabled": false},
+				"delta": {"type": "remote", "url": "https://d.example.com"}
+			}
+		}
+	}`)
+	// .opencode/opencode.jsonc overrides direct config: re-enables beta.
+	write(t, filepath.Join(dir, ".opencode", "opencode.jsonc"), `{
+		"mcp": {
+			"servers": {
+				"beta": {"type": "local", "command": ["x"], "disabled": false},
+			}
+		}
+	}`)
+
+	resetMemo()
+	enabled, total := Count("opencode", dir)
+	if enabled != 3 || total != 4 {
+		t.Fatalf("enabled=%d total=%d, want 3/4 (alpha, beta, delta on; gamma off)", enabled, total)
+	}
+}

@@ -1,0 +1,198 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { execFileSync, spawnSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { buildLayout } from "../src/index.ts"
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(__dirname, "..", "..", "..")
+
+const tempRoot = mkdtempSync(join(tmpdir(), "statusline-parity-"))
+const binName = process.platform === "win32" ? "statusline-parity.exe" : "statusline-parity"
+const goBin = join(tempRoot, binName)
+
+test.before(() => {
+  execFileSync("go", ["build", "-o", goBin, "./cmd/statusline"], {
+    cwd: repoRoot,
+    stdio: "pipe",
+  })
+})
+
+test.after(() => {
+  rmSync(tempRoot, { recursive: true, force: true })
+})
+
+test("style.json in packages/statusline is byte-identical to internal/render/style.json", () => {
+  const goStyle = readFileSync(join(repoRoot, "internal", "render", "style.json"), "utf8").replaceAll("\r\n", "\n")
+  const tsStyle = readFileSync(join(repoRoot, "packages", "statusline", "src", "style.json"), "utf8").replaceAll("\r\n", "\n")
+  assert.equal(tsStyle, goStyle)
+})
+
+function runGoJSON(payload, width, homeDir) {
+  const res = spawnSync(goBin, ["bar", "--agent", "opencode", "--format", "json", "--width", String(width)], {
+    input: JSON.stringify(payload),
+    encoding: "utf8",
+    windowsHide: true,
+    env: {
+      ...process.env,
+      HOME: homeDir,
+      USERPROFILE: homeDir,
+      HAIKIT_ACCOUNT: "",
+      STATUSLINE_TESTING: "1",
+      AI_CACHE_HOME: tempRoot,
+    },
+  })
+  assert.equal(res.status, 0, `go binary failed: ${res.stderr}`)
+  return JSON.parse(res.stdout.trim())
+}
+
+const FIXED_HOME = "C:/Users/fixture"
+const RESET5_SEC = 1_762_473_600
+const RESET7_SEC = 1_762_992_000
+
+const PARITY_CASES = [
+  {
+    name: "wide opencode with Google Ultra, speed, quotas, MCP and CJK title",
+    width: 180,
+    payload: {
+      product: "opencode",
+      workspace: { current_dir: "C:/Users/fixture/work/statusline", git_worktree: "feat-oc" },
+      model: { display_name: "Gemini 4 Neon", variant: "high" },
+      agent: { name: "build" },
+      version: "2.5.1",
+      session_id: "ses_1",
+      session_name: "把右侧栏改成底栏",
+      email: "xinranapp@gmail.com",
+      plan_tier: "Google AI Ultra plan",
+      channel_usage: "1d:50.4M/30d:213.8M",
+      context_window: {
+        context_window_size: 1_000_000,
+        total_input_tokens: 84_000,
+        total_output_tokens: 9_500,
+        current_usage: { cache_read_input_tokens: 60_000, cache_creation_input_tokens: 2_000 },
+        used_percentage: 15.2,
+      },
+      cost: { total_cost_usd: 0.28, tokens_per_second: 62.4, total_duration_ms: 90_000 },
+      mcp: { enabled: 3 },
+      rate_limits: {
+        five_hour: { used_percentage: 23.4, resets_at: RESET5_SEC },
+        seven_day: { used_percentage: 41.8, resets_at: RESET7_SEC },
+      },
+    },
+    fields: {
+      dir: "C:/Users/fixture/work/statusline",
+      worktree: "feat-oc",
+      model: "Gemini 4 Neon",
+      effort: "high",
+      style: "build",
+      version: "2.5.1",
+      session: "把右侧栏改成底栏",
+      email: "xinranapp@gmail.com",
+      planTier: "Google AI Ultra plan",
+      channelUsage: "1d:50.4M/30d:213.8M",
+      ctxSize: 1_000_000,
+      inTokens: 84_000,
+      outTokens: 9_500,
+      cacheRead: 60_000,
+      cacheCreate: 2_000,
+      usedPct: 15.2,
+      costUSD: 0.28,
+      speedTPS: 62.4,
+      durMS: 90_000,
+      mcpEnabled: 3,
+      quotas: [{ used5: 23, used7: 41, reset5Ms: RESET5_SEC * 1000, reset7Ms: RESET7_SEC * 1000 }],
+    },
+  },
+  {
+    name: "medium width 110 degrades gracefully identically to Go",
+    width: 110,
+    payload: {
+      product: "opencode",
+      workspace: { current_dir: "C:/Users/fixture/deep/nested/project/statusline" },
+      model: { display_name: "Claude Opus 4.6 (Thinking)", variant: "max" },
+      agent: { name: "plan" },
+      version: "2.5.1",
+      session_id: "ses_2",
+      session_name: "很长的一段中文测试会话名称用于验证逐字符截断一致性",
+      email: "kakuturichennakrishna@gmail.com",
+      plan_tier: "Google AI Pro · Trial",
+      context_window: {
+        context_window_size: 200_000,
+        total_input_tokens: 155_000,
+        total_output_tokens: 12_300,
+        current_usage: { cache_read_input_tokens: 110_000, cache_creation_input_tokens: 5_000 },
+        used_percentage: 78.6,
+      },
+      cost: { total_cost_usd: 1.45, tokens_per_second: 48.2, total_duration_ms: 125_000 },
+      mcp: { enabled: 4 },
+    },
+    fields: {
+      dir: "C:/Users/fixture/deep/nested/project/statusline",
+      model: "Claude Opus 4.6 (Thinking)",
+      effort: "max",
+      style: "plan",
+      version: "2.5.1",
+      session: "很长的一段中文测试会话名称用于验证逐字符截断一致性",
+      email: "kakuturichennakrishna@gmail.com",
+      planTier: "Google AI Pro · Trial",
+      ctxSize: 200_000,
+      inTokens: 155_000,
+      outTokens: 12_300,
+      cacheRead: 110_000,
+      cacheCreate: 5_000,
+      usedPct: 78.6,
+      costUSD: 1.45,
+      speedTPS: 48.2,
+      durMS: 125_000,
+      mcpEnabled: 4,
+    },
+  },
+  {
+    name: "narrow width 48 matches Go last-resort truncation",
+    width: 48,
+    payload: {
+      product: "opencode",
+      workspace: { current_dir: "C:/Users/fixture/work/very-long-repository-name" },
+      model: { display_name: "deepseek-v4-flash[1m]" },
+      version: "2.5.1",
+      plan_tier: "DeepSeek",
+      context_window: {
+        context_window_size: 1_000_000,
+        total_input_tokens: 50_000,
+        total_output_tokens: 4_000,
+      },
+      cost: { total_cost_usd: 0.05, tokens_per_second: 115.0, total_duration_ms: 35_000 },
+    },
+    fields: {
+      dir: "C:/Users/fixture/work/very-long-repository-name",
+      model: "deepseek-v4-flash[1m]",
+      version: "2.5.1",
+      planTier: "DeepSeek",
+      ctxSize: 1_000_000,
+      inTokens: 50_000,
+      outTokens: 4_000,
+      costUSD: 0.05,
+      speedTPS: 115.0,
+      durMS: 35_000,
+    },
+  },
+]
+
+for (const tc of PARITY_CASES) {
+  test(`Go <-> TS exact parity: ${tc.name}`, () => {
+    const goRes = runGoJSON(tc.payload, tc.width, FIXED_HOME)
+    const tsRes = buildLayout(tc.fields, tc.width, {}, {}, { homeDir: FIXED_HOME, haikitAccount: "" })
+
+    assert.equal(tsRes.line1Left, goRes.line1.left, "line1_left mismatch")
+    assert.equal(tsRes.line1Right, goRes.line1.right, "line1_right mismatch")
+    assert.equal(tsRes.line2, goRes.line2, "line2 mismatch")
+    assert.equal(tsRes.usedPct, goRes.meta.used_pct, "used_pct mismatch")
+    if (tc.width >= 180) {
+      assert.doesNotMatch(tsRes.line1Right, /t\/s|1m30s/, "speed/duration should live on line 2")
+      assert.match(tsRes.line2, /62\.4t\/s 1m30s/, "line 2 should carry speed and duration")
+    }
+  })
+}

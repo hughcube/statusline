@@ -1,0 +1,667 @@
+import styleSpec from "./style.json" with { type: "json" }
+
+export interface Quota {
+  label?: string
+  used5: number
+  used7: number
+  reset5Ms?: number
+  reset7Ms?: number
+}
+
+export interface RenderFields {
+  dir?: string
+  model?: string
+  version?: string
+  session?: string
+  worktree?: string
+  inTokens?: number
+  outTokens?: number
+  cacheRead?: number
+  cacheCreate?: number
+  ctxSize?: number
+  usedPct?: number | null
+  costUSD?: number
+  speedTPS?: number
+  durMS?: number
+  effort?: string
+  think?: string
+  style?: string
+  fast?: boolean
+  sandbox?: boolean
+  planTier?: string
+  email?: string
+  channelUsage?: string
+  quotas?: Quota[]
+  mcpEnabled?: number
+}
+
+export interface RenderGit {
+  branch?: string
+  dirty?: number
+  ahead?: number
+  behind?: number
+  add?: number
+  del?: number
+  worktree?: string
+}
+
+export interface RenderBilling {
+  label?: string
+  text?: string
+  stale?: boolean
+  account?: string
+  expiring?: string
+}
+
+export interface RenderLayout {
+  width: number
+  container: number
+  line1Left: string
+  line1Right: string
+  line2: string
+  usedPct: number
+}
+
+export interface RenderOptions {
+  homeDir?: string
+  haikitAccount?: string
+  perfTailOnLine2?: boolean
+}
+
+const GLYPHS = new Set([
+  "█", "░", "▲", "▼", "↑", "↓",
+  "↻", "…", "·", "⚡", "💾", "🔒", "×",
+  "📨", "⬤",
+])
+
+const EFFORT_WORDS = new Set<string>(styleSpec.effort_words)
+const PLAN_NAMES: Record<string, string> = styleSpec.plan_names
+const TRIAL_SUFFIX: string = styleSpec.trial_suffix || "T"
+
+export function segWidth(s: string): number {
+  let w = 0
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0
+    if (cp >= 0x20 && cp <= 0x7e) {
+      w += 1
+    } else if (GLYPHS.has(ch)) {
+      w += 1
+    } else {
+      w += 2
+    }
+  }
+  return w
+}
+
+function runeWidth(ch: string): number {
+  const cp = ch.codePointAt(0) ?? 0
+  if ((cp >= 0x20 && cp <= 0x7e) || ch === "…") return 1
+  return 2
+}
+
+export function truncHead(s: string, max: number): string {
+  if (segWidth(s) <= max) return s
+  const budget = Math.max(1, max - 1)
+  let acc = 0
+  let out = ""
+  for (const ch of s) {
+    const w = runeWidth(ch)
+    if (acc + w > budget) break
+    acc += w
+    out += ch
+  }
+  return out + "…"
+}
+
+export function truncTail(s: string, max: number): string {
+  if (segWidth(s) <= max) return s
+  const budget = Math.max(1, max - 1)
+  const runes = [...s]
+  let acc = 0
+  let cut = runes.length
+  for (let i = runes.length - 1; i >= 0; i--) {
+    const w = runeWidth(runes[i])
+    if (acc + w > budget) break
+    acc += w
+    cut = i
+  }
+  return "…" + runes.slice(cut).join("")
+}
+
+export function normalizePath(p: string): string {
+  let s = p.replaceAll("\\", "/")
+  while (s.includes("//")) s = s.replaceAll("//", "/")
+  return s
+}
+
+export function displayPath(dir: string, home: string): string {
+  const d = normalizePath(dir)
+  const h = normalizePath(home)
+  if (!d || !h) return d
+  if (d.startsWith(h)) return "~" + d.slice(h.length)
+  if (
+    d.length > 2 &&
+    h.length > 2 &&
+    d.slice(0, 2).toLowerCase() === h.slice(0, 2).toLowerCase() &&
+    d.length >= h.length &&
+    d.slice(2, h.length) === h.slice(2)
+  ) {
+    return "~" + d.slice(h.length)
+  }
+  return d
+}
+
+export function baseName(p: string): string {
+  let s = normalizePath(p)
+  while (s.endsWith("/") && s.length > 1) s = s.slice(0, -1)
+  if (!s) return ""
+  const idx = s.lastIndexOf("/")
+  return idx >= 0 ? s.slice(idx + 1) : s
+}
+
+export function oneLine(s: string): string {
+  let out = ""
+  let space = true
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0
+    const mapped = cp < 0x20 || cp === 0x7f ? " " : ch
+    if (mapped === " ") {
+      if (space) continue
+      space = true
+    } else {
+      space = false
+    }
+    out += mapped
+  }
+  return out.trim()
+}
+
+export function fmtTokens(n: number): string {
+  const v = Math.trunc(n || 0)
+  if (v >= 1_000_000) {
+    return `${Math.trunc(v / 1_000_000)}.${Math.trunc((v % 1_000_000) / 100_000)}M`
+  }
+  return `${Math.trunc(v / 1_000)}.${Math.trunc((v % 1_000) / 100)}K`
+}
+
+export function fmtDuration(ms: number): string {
+  const ds = Math.trunc((ms || 0) / 1000)
+  const h = Math.trunc(ds / 3600)
+  const m = Math.trunc((ds % 3600) / 60)
+  const s = ds % 60
+  if (h > 0) return `${h}h${m}m`
+  return `${m}m${s}s`
+}
+
+export function calcUsed(remaining: number | undefined | null): number {
+  if (typeof remaining !== "number" || Number.isNaN(remaining) || remaining < 0) return -1
+  if (remaining >= 1) return 0
+  if (remaining <= 0) return 100
+  const s = remaining.toFixed(6)
+  if (s === "1.000000") return 1
+  if (s.length < 4 || s[0] !== "0" || s[1] !== ".") return -1
+  const n = Number.parseInt(s.slice(2, 4), 10)
+  if (Number.isNaN(n)) return -1
+  return 100 - n
+}
+
+function isMultiplier(s: string): boolean {
+  if (s.length < 2 || !s.endsWith("x")) return false
+  for (let i = 0; i < s.length - 1; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 48 || c > 57) return false
+  }
+  return true
+}
+
+function appendTrial(plan: string): string {
+  const idx = plan.indexOf(" ")
+  if (idx >= 0) {
+    const head = plan.slice(0, idx)
+    const tail = plan.slice(idx + 1)
+    if (isMultiplier(tail)) return `${head}${TRIAL_SUFFIX} ${tail}`
+  }
+  return `${plan}${TRIAL_SUFFIX}`
+}
+
+export function planName(tier: string): string {
+  if (!tier) return ""
+  const sepIdx = tier.indexOf("·")
+  if (sepIdx >= 0) {
+    const b = PLAN_NAMES[tier.slice(0, sepIdx).trim()] ?? tier.slice(0, sepIdx).trim()
+    const r = tier.slice(sepIdx + 1).trim()
+    if (!r) return b
+    if (r.toLowerCase() === "trial") return appendTrial(b)
+    if (!b) return r
+    return `${b}·${r}`
+  }
+  return PLAN_NAMES[tier] ?? tier
+}
+
+function parenWords(model: string): string[] {
+  const out: string[] = []
+  for (let i = 0; i < model.length; i++) {
+    if (model[i] !== "(") continue
+    const j = model.indexOf(")", i)
+    if (j < 0) break
+    out.push(model.slice(i + 1, j).trim().toLowerCase())
+    i = j
+  }
+  return out
+}
+
+function normalizeFields(f: RenderFields): RenderFields {
+  const out: RenderFields = { ...f }
+  let effort = (out.effort ?? "").trim().toLowerCase()
+  let think = (out.think ?? "").trim().toLowerCase()
+  const model = out.model ?? ""
+
+  if (!effort) {
+    for (const w of parenWords(model)) {
+      if (EFFORT_WORDS.has(w)) {
+        effort = w
+        break
+      }
+    }
+  }
+  if (!think) {
+    for (const w of parenWords(model)) {
+      if (w === "no-think" || w === "no-thinking" || w === "nothink") {
+        think = "no-think"
+        break
+      }
+      if (w === "think" || w === "thinking") {
+        think = "think"
+        break
+      }
+    }
+  }
+  if (think === "nothink") think = "no-think"
+  if (think === "no-think") effort = ""
+  out.effort = effort
+  out.think = think
+  return out
+}
+
+function cleanModel(model: string, effort: string): string {
+  let s = model
+  while (true) {
+    const i = s.indexOf("[")
+    if (i < 0) break
+    const j = s.indexOf("]", i)
+    if (j < 0) break
+    const inner = s.slice(i + 1, j)
+    if (inner && /[0-9]/.test(inner) && /[mMkK]$/.test(inner)) {
+      s = s.slice(0, i) + s.slice(j + 1)
+      continue
+    }
+    break
+  }
+  const removable = (w: string) =>
+    EFFORT_WORDS.has(w) ||
+    w === "thinking" ||
+    w === "think" ||
+    w === "no-think" ||
+    w === "no-thinking" ||
+    w === "nothink" ||
+    (effort !== "" && w === effort)
+
+  while (s.endsWith(")")) {
+    const i = s.lastIndexOf("(")
+    if (i < 0) break
+    const w = s.slice(i + 1, -1).trim().toLowerCase()
+    if (!removable(w)) break
+    s = s.slice(0, i).trim()
+  }
+  while (true) {
+    const i = s.indexOf("(")
+    if (i < 0) break
+    const j = s.indexOf(")", i)
+    if (j < 0) break
+    const w = s.slice(i + 1, j).trim().toLowerCase()
+    if (
+      !EFFORT_WORDS.has(w) &&
+      w !== "thinking" &&
+      w !== "think" &&
+      w !== "no-think" &&
+      w !== "no-thinking" &&
+      w !== "nothink"
+    ) {
+      break
+    }
+    s = (s.slice(0, i) + s.slice(j + 1)).trim()
+  }
+  while (s.includes("  ")) s = s.replaceAll("  ", " ")
+  return s.trim()
+}
+
+export function modelSeg(f: RenderFields): string {
+  const raw = f.model ?? ""
+  const name = cleanModel(raw, f.effort ?? "") || raw
+  let seg = name
+  if ((f.ctxSize ?? 0) > 0) {
+    seg += " " + fmtTokens(f.ctxSize!)
+  }
+  const flags: string[] = []
+  if (f.effort) flags.push(f.effort)
+  if (f.fast) flags.push("fast")
+  if (f.think === "think") flags.push("think")
+  if (f.think === "no-think") flags.push("no-think")
+  if (f.sandbox) flags.push("🔒sandbox")
+  if (f.style && f.style !== "default") flags.push(`[${f.style}]`)
+  if (flags.length > 0) seg += " " + flags.join(" ")
+  return oneLine(seg)
+}
+
+function contextSegWithPct(f: RenderFields): [string, number] {
+  const ctx = (f.ctxSize ?? 0) > 0 ? Math.trunc(f.ctxSize!) : 1_048_576
+  let used = 0
+  let pct = 0
+  if (typeof f.usedPct === "number" && !Number.isNaN(f.usedPct) && f.usedPct >= 0) {
+    const hundredths = Math.trunc(f.usedPct * 100 + 0.5)
+    used = Math.trunc((hundredths * ctx + 5000) / 10000)
+    pct = Math.trunc((hundredths + 50) / 100)
+  } else {
+    used = Math.trunc(f.inTokens ?? 0) + Math.trunc(f.outTokens ?? 0)
+    pct = Math.trunc((used * 100 + Math.trunc(ctx / 2)) / ctx)
+  }
+  return [`${fmtTokens(used)}(${pct}%)`, pct]
+}
+
+function perfSegAt(f: RenderFields, lvl: number, includeTail: boolean): string {
+  const parts = [`In:${fmtTokens(f.inTokens ?? 0)} Out:${fmtTokens(f.outTokens ?? 0)}`]
+  if (lvl <= 5 && (f.cacheRead ?? 0) > 0) {
+    parts[0] += ` Cache:${fmtTokens(f.cacheRead!)}`
+  }
+  if (lvl <= 4 && (f.cacheCreate ?? 0) > 0) {
+    parts[0] += ` CacheWrite:${fmtTokens(f.cacheCreate!)}`
+  }
+  if (lvl <= 3 && (f.costUSD ?? 0) > 0) {
+    const cn = f.costUSD!.toFixed(2)
+    if (cn !== "0.00") parts.push(`$${cn}`)
+  }
+  if (includeTail) {
+    if (lvl <= 2 && (f.speedTPS ?? 0) >= 0.05) {
+      parts.push(`${f.speedTPS!.toFixed(1)}t/s`)
+    }
+    if (lvl <= 1 && (f.durMS ?? 0) > 0) {
+      parts.push(fmtDuration(f.durMS!))
+    }
+  }
+  return parts.join(" ")
+}
+
+function perfTailSeg(f: RenderFields, lvl: number): string {
+  if (lvl > 2) return ""
+  const parts: string[] = []
+  if ((f.speedTPS ?? 0) >= 0.05) parts.push(`${f.speedTPS!.toFixed(1)}t/s`)
+  if (lvl <= 1 && (f.durMS ?? 0) > 0) parts.push(fmtDuration(f.durMS!))
+  return parts.join(" ")
+}
+
+function perfTiers(f: RenderFields, includeTail: boolean): string[] {
+  const out: string[] = []
+  for (let lvl = 0; lvl <= 6; lvl++) {
+    const s = perfSegAt(f, lvl, includeTail)
+    if (out.length > 0 && out[out.length - 1] === s) continue
+    out.push(s)
+  }
+  return out
+}
+
+function lineSeg(g: RenderGit): string {
+  const add = g.add ?? 0
+  const del = g.del ?? 0
+  if (add !== 0 && del !== 0) return `+${add}/-${del}`
+  if (add !== 0) return `+${add}`
+  if (del !== 0) return `-${del}`
+  return ""
+}
+
+function gitSegment(g: RenderGit, worktree: string): string {
+  let seg = ""
+  const ls = lineSeg(g)
+  if (g.branch) {
+    seg = " " + g.branch
+    const items: string[] = []
+    if ((g.dirty ?? 0) > 0) items.push(`*${g.dirty}`)
+    const ahead = g.ahead ?? 0
+    const behind = g.behind ?? 0
+    if (ahead > 0 && behind > 0) items.push(`^${ahead}v${behind}`)
+    else if (ahead > 0) items.push(`^${ahead}`)
+    else if (behind > 0) items.push(`v${behind}`)
+    if (ls) items.push(ls)
+    if (items.length > 0) seg += " " + items.join("/")
+  } else if (ls) {
+    seg = " " + ls
+  }
+  if (worktree) seg += ` wt:${worktree}`
+  return seg
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0")
+}
+
+function formatLocalHHMM(ms: number): string {
+  const d = new Date(ms)
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+function formatLocalDDHHMM(ms: number): string {
+  const d = new Date(ms)
+  return `${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+function quotaSeg(quotas: Quota[] | undefined, lvl: number): string {
+  if (!quotas || quotas.length === 0) return ""
+  const segs: string[] = []
+  for (const q of quotas) {
+    let p5 = ""
+    let p7 = ""
+    if (q.used5 >= 0) {
+      p5 = `${q.used5}%`
+      if (lvl <= 2 && q.reset5Ms && q.reset5Ms > 0) {
+        p5 += `(${formatLocalHHMM(q.reset5Ms)})`
+      }
+    }
+    if (q.used7 >= 0 && lvl <= 3) {
+      p7 = `${q.used7}%`
+      if (lvl <= 2 && q.reset7Ms && q.reset7Ms > 0) {
+        p7 += `(${formatLocalDDHHMM(q.reset7Ms)})`
+      }
+    }
+    let seg = p5
+    if (p5 && p7) seg = `${p5}/${p7}`
+    else if (p7) seg = p7
+    if (seg && q.label) seg = `${q.label}·${seg}`
+    if (seg) segs.push(seg)
+  }
+  return segs.join(" | ")
+}
+
+function billingSeg(b: RenderBilling, lvl: number): string {
+  if (!b.text || lvl > 3) return ""
+  if (b.account) {
+    const total = b.stale ? `${b.text}?` : b.text
+    if (lvl <= 1 && b.expiring) return `${b.account} (${total} | ${b.expiring} in 24h)`
+    if (lvl <= 2) return `${b.account} (${total})`
+    return total
+  }
+  let seg = b.stale ? `${b.text}?` : b.text
+  if (lvl === 0 && b.label) seg = `${b.label} ${seg}`
+  return seg
+}
+
+function accountText(f: RenderFields, haikitAccount?: string): string {
+  const raw = oneLine(haikitAccount || f.email || "")
+  if (!raw) return ""
+  return truncHead(raw, 40)
+}
+
+function buildAccountSeg(f: RenderFields, lvl: number, avail: number, haikitAccount?: string): string {
+  const acct = accountText(f, haikitAccount)
+  const plan = planName(f.planTier ?? "")
+  if (!acct && !plan) return ""
+  if (!acct) {
+    if (lvl <= 2 && segWidth(plan) <= avail) return plan
+    return ""
+  }
+  if (lvl >= 4 || avail <= 0) return ""
+  if (plan && lvl <= 2) {
+    const planPart = `(${plan})`
+    const full = acct + planPart
+    if (segWidth(full) <= avail) return full
+    const pw = segWidth(planPart)
+    if (avail >= pw + 2) return truncHead(acct, avail - pw) + planPart
+    if (segWidth(plan) <= avail) return plan
+    return ""
+  }
+  if (lvl <= 3) {
+    if (segWidth(acct) <= avail) return acct
+    if (lvl === 0) return acct
+    if (avail >= 2) return truncHead(acct, avail)
+  }
+  return ""
+}
+
+function line2At(
+  f: RenderFields,
+  lvl: number,
+  wt: number,
+  bill: RenderBilling,
+  perfTailOnLine2: boolean,
+  haikitAccount?: string,
+): string {
+  const parts: string[] = []
+  const b = billingSeg(bill, lvl)
+  if (b) parts.push(b)
+  const q = quotaSeg(f.quotas, lvl)
+  if (q) parts.push(q)
+  const cu = oneLine(f.channelUsage ?? "")
+  if (cu && lvl <= 3) parts.push(cu)
+  if (perfTailOnLine2) {
+    const pt = perfTailSeg(f, lvl)
+    if (pt) parts.push(pt)
+  }
+  if ((f.mcpEnabled ?? 0) > 0 && lvl <= 2) {
+    parts.push(`MCP×${f.mcpEnabled}`)
+  }
+  let model = modelSeg(f)
+  if (lvl >= 4) {
+    const limit = Math.max(20, Math.trunc(wt / 2))
+    model = truncHead(model, limit)
+  }
+  if (model) parts.push(model)
+  if (lvl <= 2 && f.version) parts.push(`v${f.version}`)
+
+  const rest = parts.join(" | ")
+  if (bill.account) return rest
+
+  const avail = rest ? wt - segWidth(rest) - 3 : wt
+  const acctSeg = buildAccountSeg(f, lvl, avail, haikitAccount)
+  if (acctSeg) return rest ? `${acctSeg} | ${rest}` : acctSeg
+  return rest
+}
+
+function buildLine2(
+  f: RenderFields,
+  wt: number,
+  bill: RenderBilling,
+  perfTailOnLine2: boolean,
+  haikitAccount?: string,
+): string {
+  for (let lvl = 0; lvl <= 4; lvl++) {
+    const line = line2At(f, lvl, wt, bill, perfTailOnLine2, haikitAccount)
+    if (segWidth(line) <= wt) return line
+  }
+  return line2At(f, 4, wt, bill, perfTailOnLine2, haikitAccount)
+}
+
+function sessionLabel(f: RenderFields): string {
+  const s = oneLine(f.session ?? "")
+  if (s) return s
+  return oneLine(baseName(f.dir ?? ""))
+}
+
+function layoutLine1(
+  f: RenderFields,
+  disp: string,
+  gitSeg: string,
+  ctx: string,
+  perf: string,
+  wt: number,
+): [string, string, number] {
+  let right = `${ctx} | ${perf}`
+  const avail = wt - segWidth(right) - 4
+  let gs = gitSeg
+  if (gs && segWidth(gs) > avail) {
+    gs = avail < 3 ? "" : truncHead(gs, avail)
+  }
+  const gw = segWidth(gs)
+  const dirmax = Math.max(3, wt - segWidth(right) - gw - 1)
+  const left = truncTail(disp, dirmax) + gs
+  const lw = segWidth(left)
+
+  const sn = sessionLabel(f)
+  if (sn) {
+    const budget = wt - lw - segWidth(right) - 3
+    if (budget >= 6) {
+      right += " | " + truncHead(sn, budget)
+    }
+  }
+  const gap = Math.max(1, wt - segWidth(left) - segWidth(right))
+  return [left, right, gap]
+}
+
+export function buildLayout(
+  rawFields: RenderFields,
+  probeW: number,
+  git: RenderGit = {},
+  rawBill: RenderBilling = {},
+  opts: RenderOptions = {},
+): RenderLayout {
+  const f = normalizeFields(rawFields)
+  const bill: RenderBilling = {
+    label: oneLine(rawBill.label ?? ""),
+    text: oneLine(rawBill.text ?? ""),
+    stale: rawBill.stale,
+    account: oneLine(rawBill.account ?? ""),
+    expiring: oneLine(rawBill.expiring ?? ""),
+  }
+  const wt = Math.max(20, Math.trunc(probeW))
+  const perfTailOnLine2 = opts.perfTailOnLine2 !== false
+  const home = opts.homeDir ?? (process.env.USERPROFILE || process.env.HOME || "")
+  const disp = oneLine(displayPath(f.dir ?? "", home))
+  const gitSeg = gitSegment(git, f.worktree ?? "")
+  const [ctx, usedPct] = contextSegWithPct(f)
+
+  let l1l = ""
+  let l1r = ""
+  let gap = 1
+  for (const perf of perfTiers(f, !perfTailOnLine2)) {
+    ;[l1l, l1r, gap] = layoutLine1(f, disp, gitSeg, ctx, perf, wt)
+    if (segWidth(l1l) + gap + segWidth(l1r) <= wt) break
+  }
+
+  if (segWidth(l1l) + gap + segWidth(l1r) > wt) {
+    if (segWidth(l1l) > wt - 2) l1l = truncTail(l1l, wt - 2)
+    const budget = Math.max(1, wt - segWidth(l1l) - 1)
+    l1r = truncHead(l1r, budget)
+    gap = Math.max(1, wt - segWidth(l1l) - segWidth(l1r))
+  }
+  if (segWidth(l1l) + gap + segWidth(l1r) > wt) {
+    l1r = ""
+    if (segWidth(l1l) > wt - 1) l1l = truncTail(l1l, wt - 1)
+  }
+
+  const l2 = buildLine2(f, wt, bill, perfTailOnLine2, opts.haikitAccount)
+  return {
+    width: probeW,
+    container: wt,
+    line1Left: l1l,
+    line1Right: l1r,
+    line2: l2,
+    usedPct,
+  }
+}

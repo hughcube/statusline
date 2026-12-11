@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"io"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/hughcube/statusline/internal/app"
 )
 
 // The observe flag is the only contract in this binary that a launcher types by
@@ -76,5 +79,60 @@ func TestNoHeavyStartupDeps(t *testing.T) {
 		if forbidden[dep] {
 			t.Errorf("forbidden startup dependency reintroduced: %s", dep)
 		}
+	}
+}
+
+func TestFormatBarOutputJSONAndText(t *testing.T) {
+	t.Setenv("STATUSLINE_TESTING", "1")
+	raw := []byte(`{
+		"product": "opencode",
+		"workspace": {"current_dir": "C:/fixture/project"},
+		"model": {"display_name": "Gemini 4 Neon", "variant": "high"},
+		"agent": {"name": "build"},
+		"version": "2.5.1",
+		"session_id": "ses_1",
+		"session_name": "bottom-bar",
+		"context_window": {
+			"context_window_size": 1000000,
+			"total_input_tokens": 50000,
+			"total_output_tokens": 4000,
+			"used_percentage": 12.4
+		},
+		"cost": {"total_cost_usd": 0.15, "total_duration_ms": 12000},
+		"mcp": {"enabled": 2}
+	}`)
+	res := app.BarWithOptions(raw, "auto", app.BarOptions{WidthOverride: 130, MCPEnabled: true})
+
+	textOut, err := formatBarOutput(res, "text")
+	if err != nil || textOut != res.Output {
+		t.Fatalf("text format mismatch: err=%v", err)
+	}
+
+	jsonOut, err := formatBarOutput(res, "json")
+	if err != nil {
+		t.Fatalf("json format failed: %v", err)
+	}
+	if strings.Contains(jsonOut, "\x1b") {
+		t.Fatalf("json output must not contain ANSI escapes: %q", jsonOut)
+	}
+	var doc barJSON
+	if err := json.Unmarshal([]byte(jsonOut), &doc); err != nil {
+		t.Fatalf("invalid json output: %v\n%s", err, jsonOut)
+	}
+	if doc.Agent != "opencode" || doc.Width != 130 {
+		t.Fatalf("unexpected header: %+v", doc)
+	}
+	if !strings.Contains(doc.Line1.Right, "124.0K(12%)") || !strings.Contains(doc.Line1.Right, "bottom-bar") {
+		t.Fatalf("unexpected line1.right: %q", doc.Line1.Right)
+	}
+	if !strings.Contains(doc.Line2, "MCP×2") || !strings.Contains(doc.Line2, "Gemini 4 Neon 1.0M high [build]") || !strings.Contains(doc.Line2, "v2.5.1") {
+		t.Fatalf("unexpected line2: %q", doc.Line2)
+	}
+	if doc.Meta.UsedPct != 12 || doc.Meta.MCPEnabled != 2 || doc.Meta.CostUSD != 0.15 {
+		t.Fatalf("unexpected meta: %+v", doc.Meta)
+	}
+
+	if _, err := formatBarOutput(res, "yaml"); err == nil {
+		t.Fatalf("expected invalid format error")
 	}
 }

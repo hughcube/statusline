@@ -18,6 +18,7 @@ type Agent interface {
 var registry = []Agent{
 	CodeBuddy{},
 	Antigravity{},
+	OpenCode{},
 	Claude{},
 	Generic{},
 }
@@ -55,6 +56,8 @@ func Resolve(name string, p *Payload) Agent {
 		name = "codebuddy"
 	case "agy", "gemini":
 		name = "antigravity"
+	case "oc":
+		name = "opencode"
 	case "cc":
 		name = "claude"
 	}
