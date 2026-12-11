@@ -192,7 +192,9 @@ only when `ANTHROPIC_BASE_URL` is the **official** host
 
 The segment is `%.1ft/s`, drawn only at 0.05 and above, and it has exactly one
 home: **line 2, in front of the model segment** —
-`小蓝 (3,244) | 160.1t/s | DeepSeek-V4.1-Flash 1.0M max think`. There is no
+`小蓝 (3,244) | MCP×1 | 160.1t/s | DeepSeek-V4.1-Flash 1.0M max think` — the
+MCP count first (what the session talks to), then the rate (how the model is
+doing), then the model itself. There is no
 per-client switch for this, in either direction (`render.Style` deliberately has
 no such field): `perfTailSeg` draws the rate and `perfSegAt` never does, so a new
 adapter cannot reintroduce the crowding line 1 used to have and a reader never

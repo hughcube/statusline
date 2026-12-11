@@ -447,14 +447,14 @@ func line2At(f *agent.Fields, st Style, lvl, wt int, bill Billing) string {
 		parts = append(parts, cu)
 	}
 
-	if pt := perfTailSeg(f, lvl); pt != "" {
-		parts = append(parts, pt)
-	}
-
-	// MCP follows the same degradation tier as the version: it is useful
-	// context, never the last thing to survive a narrow line.
+	// The MCP count is read before the rate: it says what this session is
+	// talking to, the rate says how the model is doing, and the model name is
+	// the last thing both describe. Both share one drop level.
 	if f.MCPEnabled > 0 && lvl <= 2 {
 		parts = append(parts, fmt.Sprintf("MCP×%d", f.MCPEnabled))
+	}
+	if pt := perfTailSeg(f, lvl); pt != "" {
+		parts = append(parts, pt)
 	}
 
 	model := ModelSeg(f)

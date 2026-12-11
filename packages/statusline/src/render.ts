@@ -533,11 +533,12 @@ function line2At(
   if (q) parts.push(q)
   const cu = oneLine(f.channelUsage ?? "")
   if (cu && lvl <= 3) parts.push(cu)
-  const pt = perfTailSeg(f, lvl)
-  if (pt) parts.push(pt)
+  // MCP count first, then the rate, then the model it describes.
   if ((f.mcpEnabled ?? 0) > 0 && lvl <= 2) {
     parts.push(`MCP×${f.mcpEnabled}`)
   }
+  const pt = perfTailSeg(f, lvl)
+  if (pt) parts.push(pt)
   let model = modelSeg(f)
   if (lvl >= 4) {
     const limit = Math.max(20, Math.trunc(wt / 2))

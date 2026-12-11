@@ -20,7 +20,7 @@ func TestDecodeSpeedAlwaysLivesOnLine2(t *testing.T) {
 			f := &agent.Fields{
 				Dir:      "C:/fixture/project",
 				InTokens: 1200, OutTokens: 300, CacheRead: 40000,
-				CtxSize: 1000000, DurMS: 60000, SpeedTPS: 160.1,
+				CtxSize: 1000000, DurMS: 60000, SpeedTPS: 160.1, MCPEnabled: 1,
 			}
 			l := BuildLayout(f, client, width, Git{Branch: "main", Dirty: 2}, Billing{})
 			if strings.Contains(l.Line1Right, "t/s") || strings.Contains(l.Line1Left, "t/s") {
@@ -31,6 +31,15 @@ func TestDecodeSpeedAlwaysLivesOnLine2(t *testing.T) {
 			}
 			if strings.Contains(l.Line2, "1m0s") {
 				t.Errorf("%s/%d: duration belongs on line 1: %q", client, width, l.Line2)
+			}
+			// Reading order on line 2: what the session talks to (MCP), then how
+			// the model is doing (rate), then which model it is.
+			mcp, rate, model := strings.Index(l.Line2, "MCP×1"), strings.Index(l.Line2, "160.1t/s"), strings.Index(l.Line2, "DeepSeek")
+			if mcp >= 0 && rate >= 0 && mcp > rate {
+				t.Errorf("%s/%d: MCP must precede the rate: %q", client, width, l.Line2)
+			}
+			if rate >= 0 && model >= 0 && rate > model {
+				t.Errorf("%s/%d: the rate must precede the model: %q", client, width, l.Line2)
 			}
 		}
 	}
