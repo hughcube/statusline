@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -144,11 +145,28 @@ test("collectOpenCodeFields computes completed tokens/s, account/plan, and badge
   assert.equal(completed.badges.isStreaming, false)
 })
 
-test("probeGitStats inspects current repository asynchronously", async () => {
-  const stats = await probeGitStats(repoRoot)
-  assert.ok(stats)
-  assert.equal(stats.branch, "feature/opencode")
-  assert.ok(typeof stats.dirty === "number")
+test("probeGitStats inspects an isolated git repository asynchronously", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "statusline-git-"))
+  try {
+    const git = (args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" })
+    git(["init", "-b", "demo-branch"])
+    git(["config", "user.name", "Test"])
+    git(["config", "user.email", "test@example.com"])
+    writeFileSync(join(dir, "a.txt"), "line1\n")
+    git(["add", "a.txt"])
+    git(["commit", "--no-verify", "--no-gpg-sign", "-m", "chore: init"])
+    writeFileSync(join(dir, "a.txt"), "line1\nline2\nline3\n")
+    writeFileSync(join(dir, "untracked.txt"), "hi\n")
+
+    const stats = await probeGitStats(dir)
+    assert.ok(stats)
+    assert.equal(stats.branch, "demo-branch")
+    assert.equal(stats.dirty, 2)
+    assert.equal(stats.add, 2)
+    assert.equal(stats.del, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test("aggregateProviderStats and formatChannelUsage format subscription tokens vs paid USD", () => {
