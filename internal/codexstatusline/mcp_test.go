@@ -11,6 +11,8 @@ import (
 func TestServeMCPHandshakeAndStatuslineRead(t *testing.T) {
 	t.Setenv("USERPROFILE", "C:/Users/tester")
 	t.Setenv("HOME", "C:/Users/tester")
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("HAIKIT_ACCOUNT", "")
 	t.Setenv("STATUSLINE_TESTING", "1")
 
 	stateRaw := `{
@@ -101,8 +103,10 @@ func TestServeMCPHandshakeAndStatuslineRead(t *testing.T) {
 		"statusline 优化",
 		"132.5K(13%)",
 		"In:6.0M Out:63.3K Cache:130.8K $0.42",
+		"deepseek",
+		"23%(",
+		")/41%(",
 		"DeepSeek-V4-Flash 1.0M high",
-		"23/41%",
 		"v0.177.1",
 	} {
 		if !strings.Contains(text, want) {

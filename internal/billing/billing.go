@@ -186,10 +186,11 @@ func maxAge(ttl time.Duration) time.Duration {
 	return hardMaxAge
 }
 
-// SourcesFor collects credentials the resolved agent can offer. Only Claude
-// Code implements agent.Billable today; the interface is the extension point
-// for other CLIs.
+// SourcesFor collects credentials the resolved agent can offer.
 func SourcesFor(agentName string) []agent.BillingSource {
+	if agentName == "codex" {
+		return agent.CodexBillingSources("")
+	}
 	a := agent.ByName(agentName)
 	if a == nil {
 		return nil
@@ -279,6 +280,12 @@ func Load(cacheDir, agentName string) State {
 // never disagree with the number.
 func PickSource(agentName string) (agent.BillingSource, bool) {
 	return pick(SourcesFor(agentName))
+}
+
+// PickCodexSource returns the official DeepSeek credential for the active Codex
+// model provider, if configured and available in the inherited environment.
+func PickCodexSource(provider string) (agent.BillingSource, bool) {
+	return pick(agent.CodexBillingSources(provider))
 }
 
 // LoadSource is Load with the credential already resolved by PickSource.
@@ -503,7 +510,7 @@ func CacheWorker(agentName, cachePath string) {
 	// mid-request, the next frame still backs off instead of retrying.
 	markAttempt(cachePath)
 
-	src, ok := pick(SourcesFor(agentName))
+	src, ok := pickForCachePath(SourcesFor(agentName), cachePath)
 	if !ok {
 		writeFailure(cachePath, "no usable DeepSeek credential")
 		return
@@ -548,6 +555,19 @@ func CacheWorker(agentName, cachePath string) {
 		status:      statusOK,
 		response:    raw,
 	})
+}
+
+// pickForCachePath selects the credential matching cachePath's entry name when
+// multiple sources exist (for example several Codex model_providers), falling
+// back to pick when none matches so CacheWorker records the mismatch cleanly.
+func pickForCachePath(srcs []agent.BillingSource, cachePath string) (agent.BillingSource, bool) {
+	want := filepath.Base(cachePath)
+	for _, raw := range srcs {
+		if s, ok := pick([]agent.BillingSource{raw}); ok && entryName(s) == want {
+			return s, true
+		}
+	}
+	return pick(srcs)
 }
 
 // markAttempt records the attempt without touching the last good value or its

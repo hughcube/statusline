@@ -9,12 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
+	"github.com/hughcube/statusline/internal/billing"
 	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/gitstats"
+	"github.com/hughcube/statusline/internal/localtime"
+	"github.com/hughcube/statusline/internal/mcpcfg"
 	"github.com/hughcube/statusline/internal/render"
 )
 
@@ -37,15 +42,17 @@ func BuildTree(stateJSON []byte, cacheDir string) ([]byte, error) {
 	}
 
 	// Unlike bar, this provider is a long-lived process. Start a fresh frame
-	// budget for each resource read so git refresh locks and worker spawning use
-	// this refresh's clock instead of the server's startup time.
+	// budget for each resource read so git/billing refresh locks and worker
+	// spawning use this refresh's clock instead of the server's startup time.
 	budget.Frame()
 	git := loadGit(state.Thread.Workspace.CWD, cacheDir)
-	tree := statuslineTree(state, git)
+	mcpEnabled := loadMCP(state.Thread.Workspace.CWD, cacheDir)
+	bill := loadBilling(state.Thread.Model.Provider, cacheDir)
+	tree := statuslineTree(state, git, mcpEnabled, bill)
 	return json.Marshal(tree)
 }
 
-func statuslineTree(state statuslineState, git render.Git) map[string]any {
+func statuslineTree(state statuslineState, git render.Git, mcpEnabled int, bill render.Billing) map[string]any {
 	path := render.OneLine(render.DisplayPath(state.Thread.Workspace.CWD, render.HomeDir()))
 	gitSeg := gitSegment(git)
 	left := path + gitSeg
@@ -53,6 +60,7 @@ func statuslineTree(state statuslineState, git render.Git) map[string]any {
 		left = strings.TrimSpace(gitSeg)
 	}
 
+	title := threadTitle(state)
 	var rightParts []string
 	if ctx := contextSegment(state.Thread.Usage.Context); ctx != "" {
 		rightParts = append(rightParts, ctx)
@@ -60,14 +68,26 @@ func statuslineTree(state statuslineState, git render.Git) map[string]any {
 	if usage := usageSegment(state.Thread.Usage.Total, state.Thread.Usage.Cost); usage != "" {
 		rightParts = append(rightParts, usage)
 	}
-	if title := threadTitle(state); title != "" && !sameProject(title, path) {
+	if title != "" && !sameProject(title, path) {
 		rightParts = append(rightParts, render.TruncHead(title, 32))
 	}
 	right := strings.Join(rightParts, " | ")
 
+	// Line 2 follows the exact native bar reading order:
+	// account/provider | billing | quotas | MCP×N | model | version
 	var line2 []string
-	if rates := compactRateLimitSegment(state.Account.RateLimits); rates != "" {
+	billSeg := billingSegment(bill)
+	if acct := accountSegment(state, title, billSeg != "", bill.Label); acct != "" {
+		line2 = append(line2, acct)
+	}
+	if billSeg != "" {
+		line2 = append(line2, billSeg)
+	}
+	if rates := rateLimitSegment(state.Account.RateLimits); rates != "" {
 		line2 = append(line2, rates)
+	}
+	if mcpEnabled > 0 {
+		line2 = append(line2, fmt.Sprintf("MCP×%d", mcpEnabled))
 	}
 	if model := statuslineModelSegment(state.Thread.Model, state.Thread.Usage.Context.ContextWindowSize); model != "" {
 		line2 = append(line2, model)
@@ -235,6 +255,79 @@ func loadGit(cwd, cacheDir string) render.Git {
 	}
 }
 
+func loadMCP(cwd, cacheDir string) int {
+	dir := strings.TrimSpace(cwd)
+	if dir == "" {
+		dir = render.HomeDir()
+	}
+	if dir == "" {
+		return 0
+	}
+	enabled, _ := mcpcfg.CountCachedBudget(cacheDir, "codex", dir, budget.Allow)
+	return enabled
+}
+
+func loadBilling(provider, cacheDir string) render.Billing {
+	if billing.Disabled() {
+		return render.Billing{}
+	}
+	src, ok := billing.PickCodexSource(provider)
+	if !ok {
+		return render.Billing{}
+	}
+	st := billing.LoadSource(cacheDir, "codex", src)
+	return render.Billing{
+		Label: render.OneLine(st.Label),
+		Text:  render.OneLine(st.Amount),
+		Stale: st.Stale,
+	}
+}
+
+func accountSegment(state statuslineState, title string, hasBilling bool, billingLabel string) string {
+	if a := render.OneLine(os.Getenv("HAIKIT_ACCOUNT")); a != "" {
+		return render.TruncHead(a, 40)
+	}
+	if state.Account.Workspace != nil {
+		if h := render.OneLine(state.Account.Workspace.Headline); h != "" && !strings.EqualFold(h, title) {
+			return render.TruncHead(h, 40)
+		}
+	}
+	profile := ""
+	if state.Config.Profile != nil {
+		profile = render.OneLine(*state.Config.Profile)
+	}
+	provider := render.OneLine(state.Thread.Model.Provider)
+	var label string
+	switch {
+	case profile != "" && provider != "" && !strings.EqualFold(profile, provider):
+		label = profile + "(" + provider + ")"
+	case profile != "":
+		label = profile
+	case provider != "":
+		label = provider
+	}
+	// When the billing segment already names this exact provider (for example
+	// "DeepSeek ¥10.26"), drop the redundant bare provider tag.
+	if hasBilling && billingLabel != "" && strings.EqualFold(label, billingLabel) {
+		return ""
+	}
+	return render.TruncHead(label, 30)
+}
+
+func billingSegment(b render.Billing) string {
+	if b.Text == "" {
+		return ""
+	}
+	seg := b.Text
+	if b.Stale {
+		seg += "?"
+	}
+	if b.Label != "" {
+		seg = b.Label + " " + seg
+	}
+	return seg
+}
+
 func threadTitle(state statuslineState) string {
 	if state.Thread.Name != nil {
 		if s := render.OneLine(*state.Thread.Name); s != "" {
@@ -371,21 +464,21 @@ func usageSegment(counts *stateCounts, cost *stateCost) string {
 	return strings.Join(parts, " ")
 }
 
-func compactRateLimitSegment(limits []stateRateLimit) string {
+func rateLimitSegment(limits []stateRateLimit) string {
 	pick := func(wantCodex bool) string {
 		for _, limit := range limits {
 			if wantCodex && limit.LimitID != "codex" {
 				continue
 			}
-			p1, ok1 := validPercent(limit.PrimaryLimit)
-			p2, ok2 := validPercent(limit.SecondaryLimit)
+			w1 := formatRateWindow(limit.PrimaryLimit, false)
+			w2 := formatRateWindow(limit.SecondaryLimit, true)
 			switch {
-			case ok1 && ok2:
-				return fmt.Sprintf("%d/%d%%", p1, p2)
-			case ok1:
-				return fmt.Sprintf("%d%%", p1)
-			case ok2:
-				return fmt.Sprintf("%s %d%%", rateWindowLabel(limit.SecondaryLimit.WindowMinutes), p2)
+			case w1 != "" && w2 != "":
+				return w1 + "/" + w2
+			case w1 != "":
+				return w1
+			case w2 != "":
+				return rateWindowLabel(limit.SecondaryLimit.WindowMinutes) + " " + w2
 			}
 		}
 		return ""
@@ -394,6 +487,22 @@ func compactRateLimitSegment(limits []stateRateLimit) string {
 		return s
 	}
 	return pick(false)
+}
+
+func formatRateWindow(w *stateRateWindow, isSecondary bool) string {
+	pct, ok := validPercent(w)
+	if !ok {
+		return ""
+	}
+	seg := fmt.Sprintf("%d%%", pct)
+	if w.ResetsAt != nil && *w.ResetsAt > 0 {
+		layout := "15:04"
+		if isSecondary || (w.WindowMinutes != nil && *w.WindowMinutes >= 24*60) {
+			layout = "02 15:04"
+		}
+		seg += "(" + localtime.Format(time.Unix(*w.ResetsAt, 0), layout) + ")"
+	}
+	return seg
 }
 
 func validPercent(w *stateRateWindow) (int, bool) {
