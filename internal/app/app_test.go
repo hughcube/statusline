@@ -276,8 +276,19 @@ func TestCodeBuddySpeedFromTranscript(t *testing.T) {
 	if res.Fields.SpeedTPS != 400 {
 		t.Fatalf("SpeedTPS = %v, want 400 (400 tokens / 1000 ms decode window)", res.Fields.SpeedTPS)
 	}
-	if !strings.Contains(res.Layout.Line1Right, "400.0t/s") {
-		t.Fatalf("line1.right does not show the speed: %q", res.Layout.Line1Right)
+	// The rate reads on line 2, in front of the model, the same slot opencode and
+	// antigravity use. The session duration stays with the token counters.
+	if !strings.Contains(res.Layout.Line2, "400.0t/s") {
+		t.Fatalf("line2 does not show the speed: %q", res.Layout.Line2)
+	}
+	if strings.Contains(res.Layout.Line1Right, "t/s") {
+		t.Fatalf("codebuddy speed belongs on line2, not line1: %q", res.Layout.Line1Right)
+	}
+	if !strings.Contains(res.Layout.Line1Right, "0m9s") {
+		t.Fatalf("line1.right dropped the session duration: %q", res.Layout.Line1Right)
+	}
+	if strings.Index(res.Layout.Line2, "400.0t/s") > strings.Index(res.Layout.Line2, "Deepseek") {
+		t.Fatalf("speed must precede the model segment: %q", res.Layout.Line2)
 	}
 
 	// A build that reports its own number wins over the transcript.

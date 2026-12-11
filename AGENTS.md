@@ -190,8 +190,15 @@ only when `ANTHROPIC_BASE_URL` is the **official** host
 
 ## Decode speed (t/s)
 
-The segment is `%.1ft/s`, drawn only at 0.05 or above, and it is given up after
-cost but before duration when the line gets tight. Three sources, in order:
+The segment is `%.1ft/s`, drawn only at 0.05 or above. All three clients read
+it on **line 2, in front of the model segment** —
+`小蓝 (3,244) | 138.5t/s | DeepSeek-V4.1-Flash 1.0M max think` — so the same
+number occupies the same slot whichever host draws the bar, and line 1 keeps its
+room for path, git stats and the session title. Only opencode and antigravity
+move the duration with it; CodeBuddy keeps `cost.total_duration_ms` (a session
+wall clock, not a model property) beside the token counters on line 1, where it
+is given up after cost but before duration when the line gets tight. Three
+sources, in order:
 
 | Agent | Source |
 | :--- | :--- |
