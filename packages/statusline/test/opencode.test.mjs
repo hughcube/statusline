@@ -178,6 +178,42 @@ test("collectOpenCodeFields computes completed tokens/s, account/plan, and badge
   assert.equal(switched.fields.planTier, "DeepSeek")
   assert.equal(switched.fields.email, "")
   assert.equal(switched.fields.style, undefined)
+
+  // Live sampled streaming speed wins over tool-wait-diluted wall duration,
+  // and tool-only final turns fall back to the last completed output turn.
+  const withSampledSpeed = collectOpenCodeFields({
+    directory: repoRoot,
+    sessionID: "ses_2",
+    nowTs: 200_000,
+    streamingSpeedTPS: 68.5,
+    messages: [
+      {
+        type: "assistant",
+        tokens: { input: 5_000, output: 300 },
+        time: { created: 100_000, completed: 190_000 }, // 90s wall due to tool wait
+      },
+    ],
+  })
+  assert.equal(withSampledSpeed.fields.speedTPS, 68.5)
+
+  const toolTurnFallback = collectOpenCodeFields({
+    directory: repoRoot,
+    sessionID: "ses_3",
+    nowTs: 250_000,
+    messages: [
+      {
+        type: "assistant",
+        tokens: { input: 5_000, output: 1_200, reasoning: 300 },
+        time: { created: 100_000, completed: 120_000 }, // 75 t/s
+      },
+      {
+        type: "assistant",
+        tokens: { input: 6_000, output: 0 },
+        time: { created: 200_000 }, // streaming tool step with no deltas yet
+      },
+    ],
+  })
+  assert.equal(toolTurnFallback.fields.speedTPS, 75)
 })
 
 test("probeGitStats inspects an isolated git repository asynchronously", async () => {
