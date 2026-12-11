@@ -385,3 +385,42 @@ func TestOpenCodeLayeringAndJSONC(t *testing.T) {
 		t.Fatalf("enabled=%d total=%d, want 3/4 (alpha, beta, delta on; gamma off)", enabled, total)
 	}
 }
+
+func TestCodexTOMLCountingAndLayering(t *testing.T) {
+	home := homeDirFixture(t)
+	codexHome := filepath.Join(home, ".codex")
+	t.Setenv("CODEX_HOME", codexHome)
+	dir := filepath.Join(home, "repo")
+
+	write(t, filepath.Join(codexHome, "config.toml"), `
+[mcp_servers.statusline]
+command = "C:\\Users\\tester\\.agents\\statusline.exe"
+args = ["mcp"]
+
+[mcp_servers.openaiDeveloperDocs]
+enabled = false # disabled globally
+
+[mcp_servers.node_repl]
+command = "node_repl"
+
+[mcp_servers.node_repl.env]
+enabled = false
+
+[mcp_servers."chrome-devtools"]
+command = "npx"
+`)
+	// Project config re-enables openaiDeveloperDocs and disables chrome-devtools.
+	write(t, filepath.Join(dir, ".codex", "config.toml"), `
+[mcp_servers.openaiDeveloperDocs]
+enabled = true
+
+[mcp_servers.'chrome-devtools']
+enabled = false
+`)
+
+	resetMemo()
+	enabled, total := Count("codex", dir)
+	if enabled != 2 || total != 3 {
+		t.Fatalf("codex enabled=%d total=%d, want 2/3 (node_repl + openaiDeveloperDocs on; chrome-devtools off; statusline excluded)", enabled, total)
+	}
+}

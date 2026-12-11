@@ -1,6 +1,10 @@
 package agent
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestIsOfficialDeepSeekURL(t *testing.T) {
 	official := []string{
@@ -92,5 +96,45 @@ func TestCodeBuddyIsBillable(t *testing.T) {
 	var a Agent = CodeBuddy{}
 	if _, ok := a.(Billable); !ok {
 		t.Fatal("CodeBuddy must expose its credits credential")
+	}
+}
+
+func TestCodexBillingSourcesFromConfigTOML(t *testing.T) {
+	codexHome := t.TempDir()
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("CUSTOM_DS_KEY", "ds-official-token")
+	t.Setenv("RELAY_DS_KEY", "ds-relay-token")
+	t.Setenv("DEEPSEEK_BASE_URL", "")
+	t.Setenv("OPENAI_BASE_URL", "")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+
+	cfg := `
+model_provider = "deepseek"
+
+[model_providers.deepseek]
+base_url = "https://api.deepseek.com/"
+wire_api = "responses"
+env_key = "CUSTOM_DS_KEY"
+
+[model_providers.relay]
+base_url = "https://relay.example.com/v1"
+env_key = "RELAY_DS_KEY"
+`
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srcs := CodexBillingSources("deepseek")
+	if len(srcs) != 1 || srcs[0].Token != "ds-official-token" || srcs[0].BaseURL != deepSeekBaseURL {
+		t.Fatalf("deepseek sources = %+v", srcs)
+	}
+	if srcs := CodexBillingSources("relay"); len(srcs) != 0 {
+		t.Fatalf("relay provider must never yield a billing source: %+v", srcs)
+	}
+	if srcs := CodexBillingSources("openai"); len(srcs) != 0 {
+		t.Fatalf("non-deepseek provider must not borrow deepseek billing source: %+v", srcs)
+	}
+	if srcs := CodexBillingSources(""); len(srcs) != 1 || srcs[0].Token != "ds-official-token" {
+		t.Fatalf("wildcard worker scan = %+v", srcs)
 	}
 }

@@ -182,10 +182,13 @@ args = ["mcp"]
 
 Restart Codex after changing the configuration. The provider draws two logical
 rows matching the native bar: workspace/Git on the left and context usage,
-In/Out/Cache/cost, and thread title right-aligned on line 1, followed by rate
-limits, model (with window/effort/fast), and CLI version right-aligned on
-line 2. Codex owns the final width fitting and truncation. The MCP feature is
-experimental and may change between Codex releases.
+In/Out/Cache/cost, and thread title right-aligned on line 1, followed by
+account/provider, DeepSeek balance (when configured against official
+`https://api.deepseek.com` with `env_vars` forwarded to the MCP server),
+rate limits with local reset times, enabled `MCP×N` count, model (with
+window/effort/fast), and CLI version right-aligned on line 2. Codex owns the
+final width fitting and truncation. The MCP feature is experimental and may
+change between Codex releases.
 
 ## DeepSeek balance
 

@@ -177,8 +177,10 @@ args = ["mcp"]
 ```
 
 修改后重启 Codex。两行布局与原生状态栏保持一致：第一行左侧显示目录与 Git、右侧右对齐
-显示上下文占比、In/Out/Cache/费用与会话标题，第二行右对齐显示额度、模型（含窗口/effort/fast）
-和 CLI 版本；最终宽度适配与省略号由 Codex 负责。该 MCP 接口目前是实验特性，后续 Codex 版本可能调整协议。
+显示上下文占比、In/Out/Cache/费用与会话标题；第二行右对齐按统一顺序显示账号/渠道、
+DeepSeek 余额（使用官方 `https://api.deepseek.com` 且通过 `env_vars` 透传环境变量时）、
+带本地重置时间的额度、启用的 `MCP×N` 数量、模型（含窗口/effort/fast）和 CLI 版本；
+最终宽度适配与省略号由 Codex 负责。该 MCP 接口目前是实验特性，后续 Codex 版本可能调整协议。
 
 ## DeepSeek 余额
 

@@ -32,6 +32,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hughcube/statusline/internal/pathx"
 )
 
 // Count returns the number of enabled servers and the number of defined ones.
@@ -65,6 +67,8 @@ func Count(kind, dir string) (enabled, total int) {
 		enabled, total = countAntigravity(home)
 	case "opencode":
 		enabled, total = countOpenCode(home, dir)
+	case "codex":
+		enabled, total = countCodex(home, dir)
 	default:
 		return 0, 0
 	}
@@ -95,6 +99,8 @@ func countFresh(kind, dir string) (enabled, total int) {
 		return countAntigravity(home)
 	case "opencode":
 		return countOpenCode(home, dir)
+	case "codex":
+		return countCodex(home, dir)
 	default:
 		return 0, 0
 	}
@@ -265,6 +271,11 @@ func candidateFiles(kind, home, dir string) []string {
 			filepath.Join(dir, "opencode.jsonc"),
 			filepath.Join(dir, ".opencode", "opencode.json"),
 			filepath.Join(dir, ".opencode", "opencode.jsonc"),
+		}
+	case "codex":
+		return []string{
+			filepath.Join(codexConfigDir(home), "config.toml"),
+			filepath.Join(dir, ".codex", "config.toml"),
 		}
 	}
 	return nil
@@ -658,4 +669,149 @@ func countOpenCode(home, dir string) (enabled, total int) {
 		}
 	}
 	return enabled, len(servers)
+}
+
+func codexConfigDir(home string) string {
+	if ch := strings.TrimSpace(os.Getenv("CODEX_HOME")); ch != "" {
+		return pathx.Native(ch)
+	}
+	return filepath.Join(home, ".codex")
+}
+
+// countCodex counts enabled MCP servers declared in Codex's user and project
+// config.toml files. The UI-only "statusline" provider itself is excluded so
+// mounting the status bar never inflates the model's tool-server count.
+func countCodex(home, dir string) (enabled, total int) {
+	paths := []string{filepath.Join(codexConfigDir(home), "config.toml")}
+	if dir != "" {
+		paths = append(paths, filepath.Join(dir, ".codex", "config.toml"))
+	}
+	servers := map[string]bool{}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		parseCodexMCPTOML(b, servers)
+	}
+	for _, on := range servers {
+		if on {
+			enabled++
+		}
+	}
+	return enabled, len(servers)
+}
+
+func parseCodexMCPTOML(b []byte, servers map[string]bool) {
+	cur := ""
+	for _, rawLine := range strings.Split(string(b), "\n") {
+		line := strings.TrimSpace(stripTOMLComment(rawLine))
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[[") {
+			cur = ""
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			cur = parseCodexMCPHeader(strings.TrimSpace(line[1 : len(line)-1]))
+			if cur != "" {
+				if _, exists := servers[cur]; !exists {
+					servers[cur] = true
+				}
+			}
+			continue
+		}
+		if cur == "" {
+			continue
+		}
+		eq := strings.IndexByte(line, '=')
+		if eq <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:eq])
+		val := strings.ToLower(strings.TrimSpace(line[eq+1:]))
+		switch key {
+		case "enabled":
+			if val == "false" {
+				servers[cur] = false
+			} else if val == "true" {
+				servers[cur] = true
+			}
+		case "disabled":
+			if val == "true" {
+				servers[cur] = false
+			} else if val == "false" {
+				servers[cur] = true
+			}
+		}
+	}
+}
+
+func parseCodexMCPHeader(hdr string) string {
+	const prefix = "mcp_servers."
+	if !strings.HasPrefix(hdr, prefix) {
+		return ""
+	}
+	rest := strings.TrimSpace(hdr[len(prefix):])
+	if rest == "" {
+		return ""
+	}
+	var name string
+	switch rest[0] {
+	case '"', '\'':
+		quote := rest[0]
+		end := strings.IndexByte(rest[1:], quote)
+		if end < 0 {
+			return ""
+		}
+		name = rest[1 : 1+end]
+		// Reject nested subtables such as [mcp_servers."foo".env].
+		if strings.TrimSpace(rest[2+end:]) != "" {
+			return ""
+		}
+	default:
+		// Reject nested subtables such as [mcp_servers.node_repl.env].
+		if strings.ContainsRune(rest, '.') {
+			return ""
+		}
+		name = rest
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" || name == "statusline" {
+		return ""
+	}
+	return name
+}
+
+func stripTOMLComment(line string) string {
+	inDouble, inSingle, esc := false, false, false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inDouble {
+			if esc {
+				esc = false
+			} else if c == '\\' {
+				esc = true
+			} else if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inDouble = true
+		case '\'':
+			inSingle = true
+		case '#':
+			return line[:i]
+		}
+	}
+	return line
 }

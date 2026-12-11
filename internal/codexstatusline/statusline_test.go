@@ -2,13 +2,21 @@ package codexstatusline
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/hughcube/statusline/internal/agent"
+	"github.com/hughcube/statusline/internal/billing"
 )
 
 func TestBuildTreeMatchesStatuslineTwoRowShape(t *testing.T) {
 	t.Setenv("USERPROFILE", "C:/Users/tester")
 	t.Setenv("HOME", "C:/Users/tester")
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("HAIKIT_ACCOUNT", "")
 	t.Setenv("STATUSLINE_TESTING", "1")
 
 	raw := []byte(`{
@@ -78,6 +86,8 @@ func TestBuildTreeMatchesStatuslineTwoRowShape(t *testing.T) {
 func TestBuildTreeEdgeCases(t *testing.T) {
 	t.Setenv("USERPROFILE", "C:/Users/tester")
 	t.Setenv("HOME", "C:/Users/tester")
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("HAIKIT_ACCOUNT", "")
 	t.Setenv("STATUSLINE_TESTING", "1")
 
 	t.Run("empty state produces valid empty array children", func(t *testing.T) {
@@ -167,4 +177,108 @@ func TestBuildTreeEdgeCases(t *testing.T) {
 			t.Fatalf("row1 justify left-only = %v, want start", row1["props"])
 		}
 	})
+}
+
+func TestBuildTreeLine2IncludesBillingMCPQuotasAndDedupsProvider(t *testing.T) {
+	home := t.TempDir()
+	codexHome := filepath.Join(home, ".codex")
+	cacheDir := t.TempDir()
+	if err := os.MkdirAll(codexHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("HAIKIT_ACCOUNT", "")
+	t.Setenv("STATUSLINE_TESTING", "")
+	t.Setenv("STATUSLINE_BILLING", "")
+	t.Setenv("TEST_DS_CODEX_KEY", "fixture-codex-ds-token")
+
+	cfg := `
+model_provider = "deepseek"
+
+[model_providers.deepseek]
+base_url = "https://api.deepseek.com/"
+env_key = "TEST_DS_CODEX_KEY"
+
+[mcp_servers.statusline]
+command = "statusline"
+
+[mcp_servers.node_repl]
+command = "node_repl"
+
+[mcp_servers.docs]
+command = "docs"
+enabled = false
+`
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pre-populate fresh billing cache so BuildTree reads it without network I/O.
+	src := agent.BillingSource{Provider: "deepseek", Token: "fixture-codex-ds-token"}
+	billPath := billing.CachePath(cacheDir, src)
+	if err := os.MkdirAll(filepath.Dir(billPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	billJSON := `{"version":1,"fetched_at":` + jsonInt(now) + `,"last_attempt":` + jsonInt(now) + `,"status":"ok","response":{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"10.26"}]}}`
+	if err := os.WriteFile(billPath, []byte(billJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := []byte(`{
+		"app":{"cli_version":"0.177.1"},
+		"account":{"rate_limits":[{
+			"limit_id":"codex",
+			"primary_limit":{"used_percent":23,"window_minutes":300,"resets_at":1797060997},
+			"secondary_limit":{"used_percent":41,"window_minutes":10080,"resets_at":1797477024}
+		}]},
+		"thread":{
+			"model":{"display_name":"DeepSeek-V4-Flash","provider":"deepseek","reasoning_level":"high"},
+			"workspace":{"cwd":"` + filepath.ToSlash(filepath.Join(home, "proj")) + `"},
+			"usage":{"context":{"context_window_size":1000000,"used_tokens":132500,"used_percentage":13}}
+		}
+	}`)
+	out, err := BuildTree(raw, cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree map[string]any
+	if err := json.Unmarshal(out, &tree); err != nil {
+		t.Fatal(err)
+	}
+	rows := tree["children"].([]any)
+	line2Text := rows[1].(map[string]any)["children"].([]any)[0].(map[string]any)["children"].([]any)[0].(string)
+
+	for _, want := range []string{
+		"DeepSeek ¥10.26",
+		"23%(",
+		")/41%(",
+		"MCP×1",
+		"DeepSeek-V4-Flash 1.0M high",
+		"v0.177.1",
+	} {
+		if !strings.Contains(line2Text, want) {
+			t.Errorf("line2 missing %q: %q", want, line2Text)
+		}
+	}
+	// Bare "deepseek" provider tag must be deduplicated when "DeepSeek ¥10.26" is shown.
+	if strings.HasPrefix(line2Text, "deepseek | ") {
+		t.Fatalf("redundant provider label before DeepSeek balance: %q", line2Text)
+	}
+	// Order check: billing < quotas < MCP < model < version
+	iBill := strings.Index(line2Text, "DeepSeek ¥10.26")
+	iQuota := strings.Index(line2Text, "23%(")
+	iMCP := strings.Index(line2Text, "MCP×1")
+	iModel := strings.Index(line2Text, "DeepSeek-V4-Flash")
+	iVer := strings.Index(line2Text, "v0.177.1")
+	if !(iBill < iQuota && iQuota < iMCP && iMCP < iModel && iModel < iVer) {
+		t.Fatalf("line2 segment order wrong: %q", line2Text)
+	}
+}
+
+func jsonInt(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
 }
