@@ -82,6 +82,22 @@ make cross      # all six release artifacts under dist/
 
 ## Configuration
 
+One-command setup (backs up existing files, merges losslessly, idempotent):
+
+```bash
+~/.agents/statusline init all          # configure every detected CLI on this machine
+~/.agents/statusline init opencode     # hide sidebar + install @hughcube/statusline in cli.json
+~/.agents/statusline init codebuddy
+~/.agents/statusline init antigravity
+~/.agents/statusline init claude
+
+# Preview without writing, or remove:
+~/.agents/statusline init opencode --dry-run
+~/.agents/statusline init opencode --uninstall
+```
+
+Manual configuration:
+
 CodeBuddy (`~/.codebuddy/settings.json`):
 
 ```json

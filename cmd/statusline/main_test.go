@@ -136,3 +136,27 @@ func TestFormatBarOutputJSONAndText(t *testing.T) {
 		t.Fatalf("expected invalid format error")
 	}
 }
+
+func TestRunInitCommandDryRunAndTargetOrder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home+"/.config")
+
+	// Target before flag and flag before target must both succeed.
+	if code := runInit([]string{"opencode", "--dry-run"}); code != 0 {
+		t.Fatalf("runInit(opencode --dry-run) = %d, want 0", code)
+	}
+	if code := runInit([]string{"--dry-run", "claude"}); code != 0 {
+		t.Fatalf("runInit(--dry-run claude) = %d, want 0", code)
+	}
+	if code := runInit([]string{"--help"}); code != 0 {
+		t.Fatalf("runInit(--help) = %d, want 0", code)
+	}
+	if code := runInit(nil); code != 2 {
+		t.Fatalf("runInit(nil) = %d, want 2", code)
+	}
+	if code := runInit([]string{"unknown-cli"}); code != 1 {
+		t.Fatalf("runInit(unknown-cli) = %d, want 1", code)
+	}
+}
