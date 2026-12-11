@@ -275,7 +275,7 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
   }
 
   const targetMsg = lastWithTokens ?? lastAssistant
-  const activeModel = targetMsg?.model ?? snap.sessionModel ?? snap.selectedModel
+  const activeModel = snap.selectedModel ?? snap.sessionModel ?? targetMsg?.model
   const catalog = snap.modelCatalog ?? []
 
   let providerID = ""
@@ -368,7 +368,6 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
     speedTPS: speedTPS >= 0.05 ? speedTPS : 0,
     durMS,
     effort: variant,
-    style: snap.agentName,
     email,
     planTier,
     channelUsage,

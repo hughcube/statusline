@@ -125,7 +125,7 @@ func TestFormatBarOutputJSONAndText(t *testing.T) {
 	if !strings.Contains(doc.Line1.Right, "124.0K(12%)") || !strings.Contains(doc.Line1.Right, "bottom-bar") {
 		t.Fatalf("unexpected line1.right: %q", doc.Line1.Right)
 	}
-	if !strings.Contains(doc.Line2, "MCP×2") || !strings.Contains(doc.Line2, "Gemini 4 Neon 1.0M high [build]") || !strings.Contains(doc.Line2, "v2.5.1") {
+	if !strings.Contains(doc.Line2, "MCP×2") || !strings.Contains(doc.Line2, "Gemini 4 Neon 1.0M high") || strings.Contains(doc.Line2, "[build]") || !strings.Contains(doc.Line2, "v2.5.1") {
 		t.Fatalf("unexpected line2: %q", doc.Line2)
 	}
 	if doc.Meta.UsedPct != 12 || doc.Meta.MCPEnabled != 2 || doc.Meta.CostUSD != 0.15 {

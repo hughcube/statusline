@@ -133,6 +133,7 @@ test("collectOpenCodeFields computes completed tokens/s, account/plan, and badge
 
   assert.equal(completed.fields.speedTPS, 80)
   assert.equal(completed.fields.durMS, 25_000)
+  assert.equal(completed.fields.style, undefined)
   assert.equal(completed.fields.email, "xinranapp@gmail.com")
   assert.equal(completed.fields.planTier, "Google AI Ultra plan")
   assert.equal(completed.fields.mcpEnabled, 1)
@@ -143,6 +144,40 @@ test("collectOpenCodeFields computes completed tokens/s, account/plan, and badge
   assert.equal(completed.badges.runningScripts, 1)
   assert.equal(completed.badges.runningJobs, 4)
   assert.equal(completed.badges.isStreaming, false)
+
+  const switched = collectOpenCodeFields({
+    directory: repoRoot,
+    sessionID: "ses_1",
+    agentName: "build",
+    version: "2.5.1",
+    nowTs: 200_000,
+    selectedModel: { providerID: "deepseek", id: "deepseek-v4-flash", variant: "max" },
+    messages: [
+      {
+        type: "assistant",
+        model: { providerID: "google-ai-plan", id: "gemini-4-neon", variant: "high" },
+        tokens: { input: 10_000, output: 1_500 },
+        time: { created: 100_000, completed: 125_000 },
+      },
+    ],
+    modelCatalog: [
+      { providerID: "google-ai-plan", id: "gemini-4-neon", name: "Gemini 4 Neon", limit: { context: 1_000_000 } },
+      { providerID: "deepseek", id: "deepseek-v4-flash", name: "DeepSeek V4 Flash", limit: { context: 1_000_000 } },
+    ],
+    providers: [
+      { id: "google-ai-plan", integrationID: "google-ai-plan", name: "Google AI Ultra plan" },
+      { id: "deepseek", integrationID: "deepseek", name: "DeepSeek" },
+    ],
+    integrations: [
+      { id: "google-ai-plan", connections: [{ label: "xinranapp@gmail.com" }] },
+      { id: "deepseek", connections: [{ label: "API key" }] },
+    ],
+  })
+  assert.equal(switched.fields.model, "DeepSeek V4 Flash")
+  assert.equal(switched.fields.effort, "max")
+  assert.equal(switched.fields.planTier, "DeepSeek")
+  assert.equal(switched.fields.email, "")
+  assert.equal(switched.fields.style, undefined)
 })
 
 test("probeGitStats inspects an isolated git repository asynchronously", async () => {
