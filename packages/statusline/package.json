@@ -1,6 +1,6 @@
 {
   "name": "@hughcube/statusline",
-  "version": "1.5.8",
+  "version": "1.5.11",
   "description": "Shared TypeScript statusline renderer, cache readers, and host adapters (parity-locked with the Go binary)",
   "keywords": [
     "statusline",
@@ -22,6 +22,9 @@
   ],
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
   },
   "repository": {
     "type": "git",

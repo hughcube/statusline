@@ -2,6 +2,7 @@ package cbspeed
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,5 +253,68 @@ func TestMissingFileYieldsNothing(t *testing.T) {
 	cache := t.TempDir()
 	if got := LoadFromFile(cache, testSession, filepath.Join(t.TempDir(), "nope.jsonl"), nil); got != 0 {
 		t.Fatalf("speed = %v for a missing file", got)
+	}
+}
+
+func TestDecodeTPSRejectsNaNAndInf(t *testing.T) {
+	for _, c := range []ModelCall{
+		{Out: 500, DurMS: 5000, TTFTMS: math.NaN()},
+		{Out: 500, DurMS: 5000, TTFTMS: math.Inf(1)},
+		{Out: 500, DurMS: 5000, TTFTMS: math.Inf(-1)},
+	} {
+		if _, ok := DecodeTPS(c); ok {
+			t.Fatalf("DecodeTPS accepted %+v", c)
+		}
+	}
+}
+
+func TestSealHashesUTF8AndPreservesMetadataOnAppend(t *testing.T) {
+	dir := t.TempDir()
+	cache := t.TempDir()
+	// Prefix with multi-byte UTF-8 text > 4096 bytes so offset-sealBytes lands
+	// inside a multi-byte rune and verify cache seal does not leak plaintext or
+	// falsely flag a rewrite.
+	secret := "TOP_SECRET_MARKER_XYZ"
+	utf8Row := `{"type":"note","text":"` + secret + strings.Repeat("中", 2000) + `"}` + "\n"
+	path := writeTranscript(t, dir, testSession, utf8Row+row(call(1, 400, 4000, 1000)))
+	want := 400 * 1000.0 / 3000
+	if got := load(t, cache, path); got != want {
+		t.Fatalf("first read = %v, want %v", got, want)
+	}
+
+	cachePath := filepath.Join(cache, cacheSubdir, "cb-"+testSession+".json")
+	rawCache, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawCache), secret) || strings.Contains(string(rawCache), "中") {
+		t.Fatalf("cache file must not store plaintext transcript bytes: %s", rawCache)
+	}
+
+	// Append a callless row: cached speed AND metadata (Out/DurMS/TTFTMS) survive.
+	appendTo(t, path, plainRow(64))
+	if got := load(t, cache, path); got != want {
+		t.Fatalf("after plain append = %v, want %v", got, want)
+	}
+	ent, ok := readCache(cachePath)
+	if !ok || ent.Out != 400 || ent.DurMS != 4000 || ent.TTFTMS != 1000 {
+		t.Fatalf("cached call metadata was wiped: %+v", ent)
+	}
+
+	// Rewriting the transcript with no model_calls must reset TPS to 0 instead
+	// of keeping the previous file's speed.
+	if err := os.WriteFile(path, []byte(plainRow(128)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(t, cache, path); got != 0 {
+		t.Fatalf("rewritten callless transcript = %v, want 0", got)
+	}
+}
+
+func TestIsSafeSessionIDRejectsDotSegments(t *testing.T) {
+	for _, bad := range []string{"", ".", "..", "a..b", "../x", "a/b"} {
+		if isSafeSessionID(bad) {
+			t.Errorf("isSafeSessionID(%q) = true, want false", bad)
+		}
 	}
 }

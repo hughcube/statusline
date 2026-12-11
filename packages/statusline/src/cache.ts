@@ -1,13 +1,29 @@
 import { execFile } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { isAbsolute, join, resolve } from "node:path"
 import { calcUsed, type Quota, type RenderGit } from "./render.ts"
 
 const OBS_MAX_AGE_MS = 2 * 60 * 60 * 1000 // 2 hours
+const GIT_MAX_BUFFER = 4 * 1024 * 1024
+
+function nativePath(p: string): string {
+  if (!p || !p.startsWith("/")) return p
+  if (process.platform === "win32") {
+    if (p.length >= 3 && p[2] === "/" && /^[a-zA-Z]$/.test(p[1])) {
+      return `${p[1].toUpperCase()}:${p.slice(2)}`
+    }
+    if (p === "/tmp") return tmpdir()
+    if (p.startsWith("/tmp/")) return join(tmpdir(), p.slice("/tmp/".length))
+  }
+  return p
+}
 
 export function defaultCacheDir(env: NodeJS.ProcessEnv = process.env): string {
-  const root = env.AI_CACHE_HOME?.trim() || join(env.HOME || env.USERPROFILE || homedir(), ".cache")
+  const rawRoot = env.AI_CACHE_HOME?.trim()
+    ? nativePath(env.AI_CACHE_HOME.trim())
+    : join(nativePath(env.HOME || env.USERPROFILE || homedir()), ".cache")
+  const root = isAbsolute(rawRoot) ? rawRoot : resolve(rawRoot)
   return join(root, "statusline")
 }
 
@@ -45,12 +61,11 @@ export function readAntigravityObservation(
   } catch {
     return null
   }
-  if (doc.source && doc.source !== "statusline") return null
-  if (doc.captured_at) {
-    const capMs = Date.parse(doc.captured_at)
-    if (!Number.isNaN(capMs) && nowMs - capMs > OBS_MAX_AGE_MS) {
-      return null
-    }
+  if (doc.source !== "statusline") return null
+  if (!doc.captured_at) return null
+  const capMs = Date.parse(doc.captured_at)
+  if (Number.isNaN(capMs) || nowMs - capMs > OBS_MAX_AGE_MS) {
+    return null
   }
   const q = doc.quota
   if (!q || typeof q !== "object") return null
@@ -91,7 +106,9 @@ export function readAntigravityObservation(
 }
 
 export function locateGitRoot(dir: string): string {
-  let cur = dir.replaceAll("\\", "/")
+  if (!dir) return ""
+  const normalized = nativePath(dir)
+  let cur = (isAbsolute(normalized) ? normalized : resolve(normalized)).replaceAll("\\", "/")
   while (cur && cur !== "/" && !(cur.length === 2 && cur[1] === ":")) {
     if (existsSync(`${cur}/.git`)) return cur
     const idx = cur.lastIndexOf("/")
@@ -128,25 +145,48 @@ export function readGitCache(cacheDir: string, dir: string): RenderGit | null {
 }
 
 function execGit(cwd: string, args: string[], timeoutMs = 3000): Promise<string | null> {
-  return new Promise((resolve) => {
+  return new Promise((resolveDone) => {
     try {
-      execFile("git", args, { cwd, timeout: timeoutMs, windowsHide: true }, (err, stdout) => {
-        if (err) resolve(null)
-        else resolve(stdout)
-      })
+      execFile(
+        "git",
+        ["--no-optional-locks", ...args],
+        { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: GIT_MAX_BUFFER },
+        (err, stdout) => {
+          if (err) resolveDone(null)
+          else resolveDone(stdout)
+        },
+      )
     } catch {
-      resolve(null)
+      resolveDone(null)
     }
   })
+}
+
+function readGitHeadFallback(root: string): string {
+  try {
+    let gitDir = join(root, ".git")
+    let headRaw = ""
+    try {
+      headRaw = readFileSync(join(gitDir, "HEAD"), "utf8")
+    } catch {
+      const pointer = readFileSync(gitDir, "utf8").trim()
+      if (!pointer.startsWith("gitdir:")) return ""
+      const target = pointer.slice("gitdir:".length).trim()
+      gitDir = isAbsolute(target) ? target : resolve(root, target)
+      headRaw = readFileSync(join(gitDir, "HEAD"), "utf8")
+    }
+    const s = headRaw.trim()
+    if (s.startsWith("ref: refs/heads/")) return s.slice("ref: refs/heads/".length)
+    return s.length >= 7 ? s.slice(0, 7) : s
+  } catch {
+    return ""
+  }
 }
 
 export async function probeGitStats(dir: string): Promise<RenderGit | null> {
   const root = locateGitRoot(dir)
   if (!root) return null
-  const [statusOut, diffOut] = await Promise.all([
-    execGit(root, ["status", "--porcelain=v2", "--branch"]),
-    execGit(root, ["diff", "--numstat", "HEAD"]),
-  ])
+  const statusOut = await execGit(root, ["status", "--porcelain=v2", "--branch"])
   if (statusOut === null) return null
 
   let branch = ""
@@ -168,17 +208,23 @@ export async function probeGitStats(dir: string): Promise<RenderGit | null> {
       dirty++
     }
   }
+  if (!branch) {
+    branch = readGitHeadFallback(root)
+  }
 
   let add = 0
   let del = 0
-  if (diffOut) {
-    for (const line of diffOut.split(/\r?\n/)) {
-      const parts = line.split("\t")
-      if (parts.length >= 2) {
-        const a = Number.parseInt(parts[0], 10)
-        const d = Number.parseInt(parts[1], 10)
-        if (!Number.isNaN(a)) add += a
-        if (!Number.isNaN(d)) del += d
+  if (dirty > 0) {
+    const diffOut = await execGit(root, ["diff", "--numstat", "HEAD"])
+    if (diffOut) {
+      for (const line of diffOut.split(/\r?\n/)) {
+        const parts = line.split("\t")
+        if (parts.length >= 2) {
+          const a = Number.parseInt(parts[0], 10)
+          const d = Number.parseInt(parts[1], 10)
+          if (!Number.isNaN(a)) add += a
+          if (!Number.isNaN(d)) del += d
+        }
       }
     }
   }

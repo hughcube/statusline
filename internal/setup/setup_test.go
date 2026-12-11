@@ -189,3 +189,47 @@ func TestInitRefusesInvalidJSON(t *testing.T) {
 		t.Fatalf("expected invalid JSON refusal error, got %v", err)
 	}
 }
+
+func TestInitPreservesStringsWithCommasHTMLAndQuotesSpacedBin(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orig := `{
+  // comment
+  "pattern": "a,} [1,]",
+  "hook": "cmd1 && cmd2 > /dev/null",
+  "bigId": 9007199254740993,
+}`
+	if err := os.WriteFile(path, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := Run("claude", Options{
+		HomeDir:    home,
+		BinCommand: `C:\Program Files\statusline\statusline.exe`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, `"a,} [1,]"`) {
+		t.Fatalf("stripJSONC corrupted comma inside string: %s", s)
+	}
+	if !strings.Contains(s, `"cmd1 && cmd2 > /dev/null"`) {
+		t.Fatalf("HTML-escaped existing user command: %s", s)
+	}
+	if !strings.Contains(s, `9007199254740993`) {
+		t.Fatalf("lost big integer precision: %s", s)
+	}
+	doc := readJSONMap(t, path)
+	sl := doc["statusLine"].(map[string]any)["command"].(string)
+	if !strings.HasPrefix(sl, `"C:\Program Files\statusline\statusline.exe" bar`) {
+		t.Fatalf("spaced --bin not quoted: %q", sl)
+	}
+}

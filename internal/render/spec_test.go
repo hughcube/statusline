@@ -19,6 +19,7 @@ func TestDecodeSpeedAlwaysLivesOnLine2(t *testing.T) {
 		for _, width := range []int{80, 120, 157, 200} {
 			f := &agent.Fields{
 				Dir:      "C:/fixture/project",
+				Model:    "DeepSeek-V4.1-Flash",
 				InTokens: 1200, OutTokens: 300, CacheRead: 40000,
 				CtxSize: 1000000, DurMS: 60000, SpeedTPS: 160.1, MCPEnabled: 1,
 			}

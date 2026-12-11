@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"os"
 )
 
@@ -92,7 +93,8 @@ func openSQLite(dbPath, walPath string, prev *walState, allow func() bool) (*sql
 
 	var nextWAL *walState
 	if walPath != "" {
-		if wf, err := openReadShared(walPath); err == nil {
+		wf, err := openReadShared(walPath)
+		if err == nil {
 			ws, err := scanWAL(wf, rawPS, prev, allow)
 			if err != nil {
 				_ = wf.Close()
@@ -108,6 +110,9 @@ func openSQLite(dbPath, walPath string, prev *walState, allow func() bool) (*sql
 				_ = wf.Close()
 			}
 			nextWAL = ws
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = dbf.Close()
+			return nil, nil, err
 		}
 	}
 	return r, nextWAL, nil
@@ -292,14 +297,15 @@ func walProbeUnchanged(walPath string, walSize int64, hdr cacheHeader) bool {
 		return false
 	}
 
-	if hdr.WALOff+walFrameHdrSize <= walSize {
-		var fh [walFrameHdrSize]byte
-		if _, err := f.ReadAt(fh[:], hdr.WALOff); err == nil {
-			fSalt1 := binary.BigEndian.Uint32(fh[8:12])
-			fSalt2 := binary.BigEndian.Uint32(fh[12:16])
-			if fSalt1 == hdr.WALSalt1 && fSalt2 == hdr.WALSalt2 {
-				return false
-			}
+	// Always probe the next frame slot directly rather than gating on walSize,
+	// because NTFS can lag directory-entry EndOfFile updates on an open WAL
+	// handle while ReadAt still sees newly appended bytes.
+	var fh [walFrameHdrSize]byte
+	if _, err := f.ReadAt(fh[:], hdr.WALOff); err == nil {
+		fSalt1 := binary.BigEndian.Uint32(fh[8:12])
+		fSalt2 := binary.BigEndian.Uint32(fh[12:16])
+		if fSalt1 == hdr.WALSalt1 && fSalt2 == hdr.WALSalt2 {
+			return false
 		}
 	}
 	return true
@@ -919,7 +925,7 @@ func parseSchemaRow(b *blobReader) (typ, name string, root uint32, ok bool) {
 
 	// Column 3: rootpage (INT)
 	rv, err := readRecordInt(b, types[3])
-	if err != nil || rv <= 0 {
+	if err != nil || rv <= 0 || rv > math.MaxUint32 {
 		return "", "", 0, false
 	}
 	return typ, name, uint32(rv), true

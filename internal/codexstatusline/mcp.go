@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"strings"
 )
 
 const (
@@ -34,9 +36,15 @@ func Serve(in io.Reader, out io.Writer, cacheDir, version string) error {
 			}
 			continue
 		}
-		if len(request.ID) == 0 {
+		if isNotification(request) {
 			// Notifications do not have responses. "notifications/initialized"
 			// is the only one needed for the legacy MCP handshake.
+			continue
+		}
+		if strings.TrimSpace(request.Method) == "" {
+			if err := encoder.Encode(errorResponse(request.ID, -32600, "invalid request: missing method")); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -177,6 +185,9 @@ func readResource(params json.RawMessage, cacheDir string) (any, *rpcError) {
 
 	tree, err := BuildTree(state, cacheDir)
 	if err != nil {
+		if errors.Is(err, errInvalidState) {
+			return nil, invalidParams(err.Error())
+		}
 		return nil, &rpcError{Code: -32603, Message: err.Error()}
 	}
 	return map[string]any{
@@ -188,6 +199,14 @@ func readResource(params json.RawMessage, cacheDir string) (any, *rpcError) {
 			},
 		},
 	}, nil
+}
+
+func isNotification(request rpcRequest) bool {
+	id := bytes.TrimSpace(request.ID)
+	if len(id) == 0 {
+		return true
+	}
+	return bytes.Equal(id, []byte("null")) && strings.HasPrefix(request.Method, "notifications/")
 }
 
 func invalidParams(message string) *rpcError {

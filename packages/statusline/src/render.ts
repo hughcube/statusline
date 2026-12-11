@@ -359,7 +359,7 @@ function contextSegWithPct(f: RenderFields): [string, number] {
   const ctx = (f.ctxSize ?? 0) > 0 ? Math.trunc(f.ctxSize!) : 1_048_576
   let used = 0
   let pct = 0
-  if (typeof f.usedPct === "number" && !Number.isNaN(f.usedPct) && f.usedPct >= 0) {
+  if (typeof f.usedPct === "number" && Number.isFinite(f.usedPct) && f.usedPct >= 0) {
     const hundredths = Math.trunc(f.usedPct * 100 + 0.5)
     used = Math.trunc((hundredths * ctx + 5000) / 10000)
     pct = Math.trunc((hundredths + 50) / 100)
@@ -389,8 +389,9 @@ function perfSegAt(f: RenderFields, lvl: number): string {
 }
 
 function perfTailSeg(f: RenderFields, lvl: number): string {
-  if (lvl > 2 || (f.speedTPS ?? 0) < 0.05) return ""
-  return `${f.speedTPS!.toFixed(1)}t/s`
+  const tps = f.speedTPS ?? 0
+  if (lvl > 2 || !Number.isFinite(tps) || tps < 0.05) return ""
+  return `${tps.toFixed(1)}t/s`
 }
 
 function perfTiers(f: RenderFields): string[] {

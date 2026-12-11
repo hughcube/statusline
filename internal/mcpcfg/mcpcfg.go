@@ -384,10 +384,30 @@ func stripJSONC(b []byte) []byte {
 		}
 		out = append(out, c)
 	}
-	// Drop a comma whose next non-space byte closes an object or array.
+	// Drop a comma whose next non-space byte closes an object or array,
+	// without touching commas inside JSON string literals.
 	clean := make([]byte, 0, len(out))
+	inStr, esc = false, false
 	for i := 0; i < len(out); i++ {
-		if out[i] == ',' {
+		c := out[i]
+		if inStr {
+			clean = append(clean, c)
+			switch {
+			case esc:
+				esc = false
+			case c == '\\':
+				esc = true
+			case c == '"':
+				inStr = false
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = true
+			clean = append(clean, c)
+			continue
+		}
+		if c == ',' {
 			j := i + 1
 			for j < len(out) && (out[j] == ' ' || out[j] == '\t' || out[j] == '\r' || out[j] == '\n') {
 				j++
@@ -396,7 +416,7 @@ func stripJSONC(b []byte) []byte {
 				continue
 			}
 		}
-		clean = append(clean, out[i])
+		clean = append(clean, c)
 	}
 	return clean
 }

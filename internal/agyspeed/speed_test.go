@@ -594,6 +594,53 @@ func BenchmarkHotCacheHit(b *testing.B) {
 	}
 }
 
+func TestSkipProtoWireBufRejectsUint64WrapAround(t *testing.T) {
+	// Field 1, wire type 2 (length-delimited), length = MaxUint64 - 5:
+	// without overflow-safe subtraction, uint64(off+n)+ln wraps around and
+	// makes decodeUsageOutput / decodeDurationMS loop forever.
+	var payload []byte
+	payload = appendProtoTag(payload, 1, 2)
+	payload = appendProtoVarint(payload, math.MaxUint64-5)
+	payload = append(payload, 0, 0, 0, 0)
+
+	if _, ok := decodeUsageOutput(payload); ok {
+		t.Fatal("decodeUsageOutput accepted wrapped length-delimited field")
+	}
+	if _, ok := decodeDurationMS(payload); ok {
+		t.Fatal("decodeDurationMS accepted wrapped length-delimited field")
+	}
+	if ms, ok := decodeDurationMS(nil); !ok || ms != 0 {
+		t.Fatalf("empty proto3 Duration = (%v, %v), want (0, true)", ms, ok)
+	}
+}
+
+func TestComputeTPSRejectsNaNAndInf(t *testing.T) {
+	for _, m := range []genMetrics{
+		{OutputTokens: 500, StreamingMS: math.NaN()},
+		{OutputTokens: 500, StreamingMS: math.Inf(1)},
+		{OutputTokens: 500, StreamingMS: math.Inf(-1)},
+	} {
+		if _, ok := computeTPS(m); ok {
+			t.Fatalf("computeTPS accepted invalid metric %+v", m)
+		}
+	}
+}
+
+func TestLoadRespectsTestingEnvEvenWithAppDataDir(t *testing.T) {
+	appData := t.TempDir()
+	cacheDir := t.TempDir()
+	sid := "11111111-2222-3333-4444-555555555555"
+	blob := encodeGenBlob(600, 0, 500_000_000, 3, 0, 0, 0)
+	writeDBFile(t, filepath.Join(appData, "conversations", sid+".db"),
+		buildSQLiteDB(4096, []testRow{{rowid: 1, payload: buildGenRecord(blob)}}))
+	t.Setenv("AI_APP_DATA_DIR", appData)
+	t.Setenv("STATUSLINE_SPEED", "")
+	t.Setenv("STATUSLINE_TESTING", "1")
+	if got := Load(cacheDir, sid, 0, nil); got != 0 {
+		t.Fatalf("Load under STATUSLINE_TESTING=1 = %v, want 0", got)
+	}
+}
+
 func BenchmarkColdRead800KBOverflow(b *testing.B) {
 	appData := b.TempDir()
 	sid := "bench-cold-overflow"

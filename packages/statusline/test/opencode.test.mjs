@@ -302,3 +302,39 @@ test("aggregateProviderStats and formatChannelUsage format subscription tokens v
   const layout = buildLayout(fields, 160)
   assert.match(layout.line2, /xinranapp@gmail\.com\(Google Ultra\) \| 1d:50\.4M\/30d:208\.4M/)
 })
+
+test("buildLayout and snapshot guard non-finite numbers and normalize seconds resetsAt", () => {
+  const layout = buildLayout(
+    {
+      dir: "C:/repo",
+      model: "Gemini 4 Neon",
+      usedPct: Number.POSITIVE_INFINITY,
+      speedTPS: Number.POSITIVE_INFINITY,
+    },
+    120,
+  )
+  assert.ok(!layout.line1Right.includes("Infinity"))
+  assert.ok(!layout.line2.includes("Infinity"))
+
+  const quotas = parseUsageLimitsQuotas({
+    go: { rolling: { percent: 12.4, resetsAt: 1_762_473_600 } },
+  })
+  assert.equal(quotas.length, 1)
+  assert.equal(quotas[0].reset5Ms, 1_762_473_600_000)
+
+  const { fields } = collectOpenCodeFields({
+    directory: "C:/repo",
+    nowTs: 100_000,
+    selectedModel: { providerID: "deepseek", id: "" },
+    streamingSpeedTPS: Number.POSITIVE_INFINITY,
+    messages: [
+      {
+        type: "assistant",
+        tokens: { reasoning: 500 },
+        time: { created: 90_000, completed: 95_000 },
+      },
+    ],
+  })
+  assert.equal(fields.model, "deepseek")
+  assert.equal(fields.speedTPS, 100)
+})

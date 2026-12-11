@@ -283,11 +283,11 @@ depend on them.
 
 - Off by default. `STATUSLINE_TESTING=1` always suppresses it, and the flag wins
   over the environment switch.
-- **Which side passes what.** The host command (the three settings files this
-  repository manages) passes `--observe`; a launcher that wraps a CLI injects
-  `STATUSLINE_OBSERVE` and never the flag. An older binary does not know
-  `--observe`, and a failed `flag.Parse` exits 2, which blanks the whole status
-  line; an unknown environment variable is simply ignored.
+- **Which side passes what.** The host command (for agents with an observation
+  channel: CodeBuddy and Antigravity) passes `--observe`; a launcher that wraps
+  a CLI injects `STATUSLINE_OBSERVE` and never the flag. An older binary does
+  not know `--observe`, and a failed `flag.Parse` exits 2, which blanks the
+  whole status line; an unknown environment variable is simply ignored.
 - Tests clear **every** name the switch reads (`clearObserveEnv` in both `observe`
   and `app`). The host exports these variables into every status-line child, so a
   test that clears only the name it remembered passes in CI and fails on a

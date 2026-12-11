@@ -60,11 +60,11 @@ func Load(cacheDir, sessionID string, outTokens int64, allow func() bool) float6
 	if Disabled() || sessionID == "" || !isSafeSessionID(sessionID) {
 		return 0
 	}
+	if os.Getenv("STATUSLINE_TESTING") == "1" {
+		return 0
+	}
 	appData := os.Getenv("AI_APP_DATA_DIR")
 	if appData == "" {
-		if os.Getenv("STATUSLINE_TESTING") == "1" {
-			return 0
-		}
 		home := os.Getenv("USERPROFILE")
 		if home == "" {
 			home = os.Getenv("HOME")
@@ -159,6 +159,10 @@ func LoadFromDir(appDataDir, cacheDir, sessionID string, outTokens int64, allow 
 				prevOff = prevWAL.Off
 			}
 			if res.WAL.Off > prevOff {
+				partialRoot := cachedRoot
+				if !res.WAL.Page1Ok {
+					partialRoot = 0
+				}
 				partial := cacheRecord{
 					cacheHeader: cacheHeader{
 						DBMtime:   dbMtime,
@@ -168,7 +172,7 @@ func LoadFromDir(appDataDir, cacheDir, sessionID string, outTokens int64, allow 
 						OutTokens: hdr.OutTokens,
 						GenIdx:    hdr.GenIdx,
 						SpeedTPS:  hdr.SpeedTPS,
-						GenRoot:   cachedRoot,
+						GenRoot:   partialRoot,
 						WALSeq:    res.WAL.Seq,
 						WALSalt1:  res.WAL.Salt1,
 						WALSalt2:  res.WAL.Salt2,
@@ -282,11 +286,11 @@ func readLatestSpeed(dbPath, walPath string, prevWAL *walState, cachedRoot uint3
 }
 
 func computeTPS(m genMetrics) (float64, bool) {
-	if m.OutputTokens < minStreamTokens || m.StreamingMS < minStreamMS {
+	if m.OutputTokens < minStreamTokens || !(m.StreamingMS >= minStreamMS) || math.IsInf(m.StreamingMS, 0) {
 		return 0, false
 	}
 	tps := float64(m.OutputTokens) * 1000.0 / m.StreamingMS
-	if tps < 0.05 || tps > maxDecodeTPS {
+	if !(tps >= 0.05 && tps <= maxDecodeTPS) {
 		return 0, false
 	}
 	return tps, true

@@ -167,21 +167,27 @@ export function resolveAccountAndPlan(
   return { email, planTier }
 }
 
+function normalizeResetMs(v: number | undefined): number | undefined {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return undefined
+  // Normalize Unix seconds (< 1e12) to milliseconds.
+  return v < 1e12 ? v * 1000 : v
+}
+
 export function parseUsageLimitsQuotas(limits: UsageLimitsLike | null | undefined): Quota[] {
   if (!limits || typeof limits !== "object") return []
   const out: Quota[] = []
   if (limits.go) {
     const r = limits.go.rolling
     const w = limits.go.weekly
-    const used5 = typeof r?.percent === "number" ? Math.round(r.percent) : -1
-    const used7 = typeof w?.percent === "number" ? Math.round(w.percent) : -1
+    const used5 = typeof r?.percent === "number" && Number.isFinite(r.percent) ? Math.round(r.percent) : -1
+    const used7 = typeof w?.percent === "number" && Number.isFinite(w.percent) ? Math.round(w.percent) : -1
     if (used5 >= 0 || used7 >= 0) {
       out.push({
         label: "Go",
         used5,
         used7,
-        reset5Ms: typeof r?.resetsAt === "number" && r.resetsAt > 0 ? r.resetsAt : undefined,
-        reset7Ms: typeof w?.resetsAt === "number" && w.resetsAt > 0 ? w.resetsAt : undefined,
+        reset5Ms: normalizeResetMs(r?.resetsAt),
+        reset7Ms: normalizeResetMs(w?.resetsAt),
       })
     }
   }
@@ -195,7 +201,7 @@ export function parseUsageLimitsQuotas(limits: UsageLimitsLike | null | undefine
         label: "Budget",
         used5: pct,
         used7: -1,
-        reset5Ms: typeof active.resetsAt === "number" && active.resetsAt > 0 ? active.resetsAt : undefined,
+        reset5Ms: normalizeResetMs(active.resetsAt),
       })
     }
   }
@@ -267,7 +273,9 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
       lastAssistant = m
     }
     const tk = m.tokens
-    const sum = tk ? (tk.input ?? 0) + (tk.output ?? 0) + (tk.cache?.read ?? 0) + (tk.cache?.write ?? 0) : 0
+    const sum = tk
+      ? (tk.input ?? 0) + (tk.output ?? 0) + (tk.reasoning ?? 0) + (tk.cache?.read ?? 0) + (tk.cache?.write ?? 0)
+      : 0
     if (sum > 0 && ts >= maxTokensTs) {
       maxTokensTs = ts
       lastWithTokens = m
@@ -290,7 +298,7 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
     const found = catalog.find(
       (entry) => entry && entry.providerID === providerID && (entry.id === rawID || entry.modelID === rawID),
     )
-    modelName = found?.name || rawID || (providerID ? `${providerID}/${rawID}` : "")
+    modelName = found?.name || rawID || providerID || ""
     contextLimit = found?.limit?.context ?? 0
   }
 
@@ -324,7 +332,13 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
     durMS = targetMsg.time.completed - targetMsg.time.created
   }
 
-  let speedTPS = typeof snap.streamingSpeedTPS === "number" && snap.streamingSpeedTPS >= 0.05 ? snap.streamingSpeedTPS : 0
+  let speedTPS =
+    typeof snap.streamingSpeedTPS === "number" &&
+    Number.isFinite(snap.streamingSpeedTPS) &&
+    snap.streamingSpeedTPS >= 0.05 &&
+    snap.streamingSpeedTPS <= 2000
+      ? snap.streamingSpeedTPS
+      : 0
   if (speedTPS === 0) {
     // Fall back to the most recent completed assistant message that produced
     // output/reasoning tokens so t/s does not vanish on pure tool-call turns.
@@ -383,7 +397,7 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
     ctxSize: contextLimit,
     usedPct,
     costUSD: typeof snap.costUSD === "number" && snap.costUSD > 0 ? snap.costUSD : 0,
-    speedTPS: speedTPS >= 0.05 ? speedTPS : 0,
+    speedTPS: Number.isFinite(speedTPS) && speedTPS >= 0.05 && speedTPS <= 2000 ? speedTPS : 0,
     durMS,
     effort: variant,
     email,

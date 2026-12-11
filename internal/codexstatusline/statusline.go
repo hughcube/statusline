@@ -6,15 +6,15 @@ package codexstatusline
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/hughcube/statusline/internal/agent"
 	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/gitstats"
-	"github.com/hughcube/statusline/internal/localtime"
 	"github.com/hughcube/statusline/internal/render"
 )
 
@@ -25,13 +25,15 @@ const (
 	ToolName = "statusline"
 )
 
+var errInvalidState = errors.New("decode Codex statusline state")
+
 // BuildTree renders one injected Codex statusline state as a UI Tree payload.
 // cacheDir is only used for the asynchronous git cache. The result is the JSON
 // document Codex expects from a statusline MCP resource read.
 func BuildTree(stateJSON []byte, cacheDir string) ([]byte, error) {
 	var state statuslineState
 	if err := json.Unmarshal(stateJSON, &state); err != nil {
-		return nil, fmt.Errorf("decode Codex statusline state: %w", err)
+		return nil, fmt.Errorf("%w: %v", errInvalidState, err)
 	}
 
 	// Unlike bar, this provider is a long-lived process. Start a fresh frame
@@ -39,14 +41,74 @@ func BuildTree(stateJSON []byte, cacheDir string) ([]byte, error) {
 	// this refresh's clock instead of the server's startup time.
 	budget.Frame()
 	git := loadGit(state.Thread.Workspace.CWD, cacheDir)
-	line1Left, line1Right := firstLine(state, git)
-	line2Left, line2Right := secondLine(state)
-
-	tree := node("col", map[string]any{"gap": 0}, []any{
-		statusRow(line1Left, line1Right),
-		statusRow(line2Left, line2Right),
-	})
+	tree := statuslineTree(state, git)
 	return json.Marshal(tree)
+}
+
+func statuslineTree(state statuslineState, git render.Git) map[string]any {
+	path := render.OneLine(render.DisplayPath(state.Thread.Workspace.CWD, render.HomeDir()))
+	gitSeg := gitSegment(git)
+	left := path + gitSeg
+	if path == "" {
+		left = strings.TrimSpace(gitSeg)
+	}
+
+	var line1 []string
+	if left != "" {
+		line1 = append(line1, left)
+	}
+	if ctx := contextSegment(state.Thread.Usage.Context); ctx != "" {
+		line1 = append(line1, ctx)
+	}
+	if tokens := compactTokenSegment(state.Thread.Usage.Total); tokens != "" {
+		line1 = append(line1, tokens)
+	}
+	if title := threadTitle(state); title != "" && !sameProject(title, path) {
+		line1 = append(line1, render.TruncHead(title, 14))
+	}
+
+	var line2 []string
+	if rates := compactRateLimitSegment(state.Account.RateLimits); rates != "" {
+		line2 = append(line2, rates)
+	}
+	if model := statuslineModelSegment(state.Thread.Model, state.Thread.Usage.Context.ContextWindowSize); model != "" {
+		line2 = append(line2, model)
+	}
+	if version := strings.TrimPrefix(render.OneLine(state.App.CLIVersion), "v"); version != "" {
+		line2 = append(line2, "v"+version)
+	}
+
+	rows := make([]any, 0, 2)
+	if len(line1) > 0 {
+		rows = append(rows, oneLineText(strings.Join(line1, " | ")))
+	}
+	if len(line2) > 0 {
+		rows = append(rows, alignedRow("", strings.Join(line2, " | "), "end"))
+	}
+	return node("col", map[string]any{"gap": 0}, rows)
+}
+
+func alignedRow(left, right, justify string) map[string]any {
+	children := make([]any, 0, 2)
+	if left != "" {
+		children = append(children, oneLineText(left))
+	}
+	if right != "" {
+		children = append(children, oneLineText(right))
+	}
+	gap := 0
+	if left != "" && right != "" {
+		gap = 1
+	}
+	return node("row", map[string]any{
+		"gap":     gap,
+		"rowGap":  0,
+		"justify": justify,
+	}, children)
+}
+
+func oneLineText(text string) map[string]any {
+	return node("text", map[string]any{"maxLines": 1}, []any{text})
 }
 
 // statuslineState mirrors the stable parts of Codex's provider-facing
@@ -168,48 +230,6 @@ func loadGit(cwd, cacheDir string) render.Git {
 	}
 }
 
-func firstLine(state statuslineState, git render.Git) (left, right string) {
-	path := render.OneLine(render.DisplayPath(state.Thread.Workspace.CWD, render.HomeDir()))
-	left = path + gitSegment(git)
-	if title := threadTitle(state); title != "" && !sameProject(title, path) {
-		left = join(left, "· "+title)
-	}
-
-	right = titleWord(state.Thread.Agent.State)
-	if state.Thread.Permissions != nil {
-		if d := render.OneLine(state.Thread.Permissions.DisplayName); d != "" {
-			right = join(right, d)
-		}
-	}
-	if ctx := contextSegment(state.Thread.Usage.Context); ctx != "" {
-		right = join(right, ctx)
-	}
-	return left, right
-}
-
-func secondLine(state statuslineState) (left, right string) {
-	left = modelSegment(state.Thread.Model)
-
-	var usage []string
-	if u := countsSegment(state.Thread.Usage.Total); u != "" {
-		usage = append(usage, u)
-	}
-	if c := costSegment(state.Thread.Usage.Cost); c != "" {
-		usage = append(usage, c)
-	}
-	left = join(left, strings.Join(usage, " "))
-
-	right = rateLimitSegment(state.Account.RateLimits)
-	if mode := render.OneLine(state.App.DisplayMode); mode != "" && mode != "standard" {
-		right = join(right, mode)
-	}
-	right = join(right, identitySegment(state.Config.Profile, state.Thread.Model.Provider))
-	if v := render.OneLine(state.App.CLIVersion); v != "" {
-		right = join(right, "v"+v)
-	}
-	return left, right
-}
-
 func threadTitle(state statuslineState) string {
 	if state.Thread.Name != nil {
 		if s := render.OneLine(*state.Thread.Name); s != "" {
@@ -229,10 +249,11 @@ func sameProject(title, path string) bool {
 }
 
 func gitSegment(git render.Git) string {
-	if git.Branch == "" {
+	branch := render.OneLine(git.Branch)
+	if branch == "" {
 		return ""
 	}
-	seg := " " + git.Branch
+	seg := " " + branch
 	var items []string
 	if git.Dirty > 0 {
 		items = append(items, "*"+strconv.Itoa(git.Dirty))
@@ -259,129 +280,112 @@ func gitSegment(git render.Git) string {
 	return seg
 }
 
+func clampPercent(pct int) int {
+	if pct < 0 {
+		return 0
+	}
+	if pct > 100 {
+		return 100
+	}
+	return pct
+}
+
 func contextSegment(ctx stateContext) string {
 	if ctx.UsedPercentage != nil {
-		used := ""
-		if ctx.UsedTokens != nil {
-			used = formatCount(*ctx.UsedTokens)
-			if ctx.ContextWindowSize != nil && *ctx.ContextWindowSize > 0 {
-				used += "/" + formatCount(*ctx.ContextWindowSize)
-			}
-			used += " "
+		pct := clampPercent(int(*ctx.UsedPercentage))
+		if ctx.UsedTokens != nil && *ctx.UsedTokens >= 0 {
+			return fmt.Sprintf("%s(%d%%)", formatCount(*ctx.UsedTokens), pct)
 		}
-		return fmt.Sprintf("%s%d%% used", used, *ctx.UsedPercentage)
+		return fmt.Sprintf("%d%%", pct)
 	}
-	if ctx.UsedTokens != nil && ctx.ContextWindowSize != nil && *ctx.ContextWindowSize > 0 {
-		pct := int(math.Round(float64(*ctx.UsedTokens) * 100 / float64(*ctx.ContextWindowSize)))
-		return fmt.Sprintf("%s/%s %d%% used", formatCount(*ctx.UsedTokens), formatCount(*ctx.ContextWindowSize), pct)
+	if ctx.UsedTokens != nil && *ctx.UsedTokens >= 0 && ctx.ContextWindowSize != nil && *ctx.ContextWindowSize > 0 {
+		pct := clampPercent(int(math.Round(float64(*ctx.UsedTokens) * 100 / float64(*ctx.ContextWindowSize))))
+		return fmt.Sprintf("%s(%d%%)", formatCount(*ctx.UsedTokens), pct)
 	}
 	return ""
 }
 
-func modelSegment(model stateModel) string {
-	effort := ""
-	if model.ReasoningLevel != nil {
-		effort = strings.ToLower(strings.TrimSpace(*model.ReasoningLevel))
-	}
-	fast := model.ServiceTier != nil && strings.EqualFold(*model.ServiceTier, "fast")
-
-	name := strings.TrimSpace(model.DisplayName)
+func statuslineModelSegment(model stateModel, contextSize *int64) string {
+	name := render.OneLine(model.DisplayName)
 	if name == "" && model.ID != nil {
-		name = *model.ID
+		name = render.OneLine(*model.ID)
 	}
 	if name == "" {
 		return ""
 	}
-	segs := []string{name}
-	if effort != "" {
-		segs = append(segs, effort)
+	var ctxSize int64
+	if contextSize != nil && *contextSize > 0 {
+		ctxSize = *contextSize
 	}
-	if model.ServiceTierDisplayName != nil {
-		if d := render.OneLine(*model.ServiceTierDisplayName); d != "" &&
-			!strings.EqualFold(d, effort) {
-			segs = append(segs, d)
-		}
-	} else if fast {
-		segs = append(segs, "fast")
+	effort := ""
+	if model.ReasoningLevel != nil {
+		effort = strings.ToLower(render.OneLine(*model.ReasoningLevel))
 	}
-	return strings.Join(segs, " ")
+	fast := model.ServiceTier != nil && strings.EqualFold(strings.TrimSpace(*model.ServiceTier), "fast")
+
+	// Reuse the shared model normalizer so annotations like [1m] or (High) are
+	// deduplicated identically to the native status bar.
+	normalized := render.Normalize(&agent.Fields{
+		Model:   name,
+		CtxSize: ctxSize,
+		Effort:  effort,
+		Fast:    fast,
+	}, "codex")
+	seg := render.ModelSeg(normalized)
+	return render.TruncHead(seg, 48)
 }
 
-func countsSegment(counts *stateCounts) string {
+func compactTokenSegment(counts *stateCounts) string {
 	if counts == nil {
 		return ""
 	}
-	if counts.TotalInputTokens == 0 && counts.OutputTokens == 0 &&
-		counts.CacheReadInputTokens == 0 && counts.CacheWriteInputTokens == 0 {
+	in, out := counts.TotalInputTokens, counts.OutputTokens
+	switch {
+	case in > 0 && out > 0:
+		return render.TruncHead(formatCount(in)+"/"+formatCount(out), 20)
+	case in > 0:
+		return render.TruncHead("In:"+formatCount(in), 20)
+	case out > 0:
+		return render.TruncHead("Out:"+formatCount(out), 20)
+	default:
 		return ""
 	}
-	parts := []string{
-		"In:" + formatCount(counts.TotalInputTokens),
-		"Out:" + formatCount(counts.OutputTokens),
-	}
-	if counts.CacheReadInputTokens > 0 {
-		parts = append(parts, "Cache:"+formatCount(counts.CacheReadInputTokens))
-	}
-	if counts.CacheWriteInputTokens > 0 {
-		parts = append(parts, "CacheWrite:"+formatCount(counts.CacheWriteInputTokens))
-	}
-	return strings.Join(parts, " ")
 }
 
-func costSegment(cost *stateCost) string {
-	if cost == nil {
+func compactRateLimitSegment(limits []stateRateLimit) string {
+	pick := func(wantCodex bool) string {
+		for _, limit := range limits {
+			if wantCodex && limit.LimitID != "codex" {
+				continue
+			}
+			p1, ok1 := validPercent(limit.PrimaryLimit)
+			p2, ok2 := validPercent(limit.SecondaryLimit)
+			switch {
+			case ok1 && ok2:
+				return fmt.Sprintf("%d/%d%%", p1, p2)
+			case ok1:
+				return fmt.Sprintf("%d%%", p1)
+			case ok2:
+				return fmt.Sprintf("%s %d%%", rateWindowLabel(limit.SecondaryLimit.WindowMinutes), p2)
+			}
+		}
 		return ""
 	}
-	if cost.TotalCostUSD != nil && *cost.TotalCostUSD > 0 {
-		if value := fmt.Sprintf("%.2f", *cost.TotalCostUSD); value != "0.00" {
-			return "$" + value
-		}
+	if s := pick(true); s != "" {
+		return s
 	}
-	if cost.TotalCredits != nil && *cost.TotalCredits > 0 {
-		return formatCount(int64(math.Round(*cost.TotalCredits))) + " credits"
-	}
-	return ""
+	return pick(false)
 }
 
-func rateLimitSegment(limits []stateRateLimit) string {
-	for _, limit := range limits {
-		if limit.LimitID != "codex" {
-			continue
-		}
-		var windows []string
-		if w := rateWindowSegment(limit.PrimaryLimit); w != "" {
-			windows = append(windows, w)
-		}
-		if w := rateWindowSegment(limit.SecondaryLimit); w != "" {
-			windows = append(windows, w)
-		}
-		if len(windows) > 0 {
-			return strings.Join(windows, "/")
-		}
+func validPercent(w *stateRateWindow) (int, bool) {
+	if w == nil || math.IsNaN(w.UsedPercent) || math.IsInf(w.UsedPercent, 0) {
+		return 0, false
 	}
-	return ""
-}
-
-func rateWindowSegment(window *stateRateWindow) string {
-	if window == nil {
-		return ""
-	}
-	label := rateWindowLabel(window.WindowMinutes)
-	used := int(math.Round(window.UsedPercent))
-	seg := fmt.Sprintf("%s %d%%", label, used)
-	if window.ResetsAt != nil {
-		reset := time.Unix(*window.ResetsAt, 0)
-		layout := "15:04"
-		if window.WindowMinutes != nil && *window.WindowMinutes >= 24*60 {
-			layout = "02 15:04"
-		}
-		seg += " (" + localtime.Format(reset, layout) + ")"
-	}
-	return strings.TrimSpace(seg)
+	return clampPercent(int(math.Round(w.UsedPercent))), true
 }
 
 func rateWindowLabel(minutes *int64) string {
-	if minutes == nil {
+	if minutes == nil || *minutes <= 0 {
 		return "limit"
 	}
 	switch {
@@ -398,70 +402,24 @@ func rateWindowLabel(minutes *int64) string {
 	}
 }
 
-func identitySegment(profile *string, provider string) string {
-	p := ""
-	if profile != nil {
-		p = render.OneLine(*profile)
-	}
-	provider = render.OneLine(provider)
-	switch {
-	case p != "" && provider != "" && !strings.EqualFold(p, provider):
-		return "profile:" + p + " provider:" + provider
-	case provider != "":
-		return "provider:" + provider
-	case p != "":
-		return "profile:" + p
-	default:
-		return ""
-	}
-}
-
-func titleWord(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
 func formatCount(n int64) string {
+	if n <= 0 {
+		return "0"
+	}
 	switch {
 	case n < 1000:
 		return strconv.FormatInt(n, 10)
-	case n < 1_000_000:
+	case n < 999_950:
 		return fmt.Sprintf("%.1fK", float64(n)/1000)
 	default:
 		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
 	}
 }
 
-func join(base, extra string) string {
-	switch {
-	case base == "":
-		return extra
-	case extra == "":
-		return base
-	default:
-		return base + " · " + extra
-	}
-}
-
-func statusRow(left, right string) map[string]any {
-	children := make([]any, 0, 2)
-	if left != "" {
-		children = append(children, left)
-	}
-	if right != "" {
-		children = append(children, right)
-	}
-	return node("row", map[string]any{
-		"gap":     1,
-		"rowGap":  0,
-		"justify": "between",
-	}, children)
-}
-
 func node(kind string, props map[string]any, children []any) map[string]any {
+	if children == nil {
+		children = []any{}
+	}
 	return map[string]any{
 		"type":     kind,
 		"props":    props,

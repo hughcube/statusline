@@ -80,17 +80,18 @@ make cross      # 六个平台产物，输出到 dist/
 
 ## 配置
 
-一键初始化（自动备份原文件、无损合并无关配置、可重复幂等执行）：
+一键初始化（自动备份原文件、保留无关配置项、可重复幂等执行）：
 
 ```bash
 ~/.agents/statusline init all          # 自动识别并配置本机已安装的全部 Agent
 ~/.agents/statusline init opencode     # 隐藏右侧栏并在 cli.json 安装 @hughcube/statusline
-~/.agents/statusline init codebuddy
-~/.agents/statusline init antigravity
-~/.agents/statusline init claude
+~/.agents/statusline init codebuddy    # 别名 cb（默认带 --mcp --observe）
+~/.agents/statusline init antigravity  # 别名 agy（默认带 --observe 并启用 title）
+~/.agents/statusline init claude       # 别名 cc
 
-# 预览不落盘 / 一键卸载：
+# 预览不落盘 / 覆盖参数 / 一键卸载：
 ~/.agents/statusline init opencode --dry-run
+~/.agents/statusline init codebuddy --mcp=false --observe=false
 ~/.agents/statusline init opencode --uninstall
 ```
 
@@ -175,9 +176,9 @@ command = "C:\\Users\\you\\.agents\\statusline.exe"
 args = ["mcp"]
 ```
 
-修改后重启 Codex。第一行显示目录、Git、运行状态和上下文，第二行显示模型、Token、
-额度、身份和版本；最终宽度适配与省略号由 Codex 负责。该 MCP 接口目前是实验特性，
-后续 Codex 版本可能调整协议。
+修改后重启 Codex。第一行显示目录、Git、上下文占比、总 Token 和会话标题，第二行
+右对齐显示额度、模型（含窗口/effort/fast）和 CLI 版本；最终宽度适配与省略号由
+Codex 负责。该 MCP 接口目前是实验特性，后续 Codex 版本可能调整协议。
 
 ## DeepSeek 余额
 
@@ -252,7 +253,8 @@ DeepSeek ¥10.26 | 23%(18:30)/41%(08 09:00) | deepseek-flash 1.0M | v2.1.0
 
 **范围**
 
-当前仅 Claude Code 接入；`agent.Billable` 是扩展点，CodeBuddy / Antigravity 将来加一个方法即可。
+当前已接入 Claude Code（DeepSeek 余额）与 CodeBuddy（WorkBuddy 积分与 24h 过期明细）；
+`agent.Billable` 是扩展点，其他 Agent 可按需接入。
 
 ## 宽度契约
 
