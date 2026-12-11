@@ -79,6 +79,22 @@ make cross      # 六个平台产物，输出到 dist/
 
 ## 配置
 
+一键初始化（自动备份原文件、无损合并无关配置、可重复幂等执行）：
+
+```bash
+~/.agents/statusline init all          # 自动识别并配置本机已安装的全部 Agent
+~/.agents/statusline init opencode     # 隐藏右侧栏并在 cli.json 安装 @hughcube/statusline
+~/.agents/statusline init codebuddy
+~/.agents/statusline init antigravity
+~/.agents/statusline init claude
+
+# 预览不落盘 / 一键卸载：
+~/.agents/statusline init opencode --dry-run
+~/.agents/statusline init opencode --uninstall
+```
+
+手动配置参考：
+
 CodeBuddy（`~/.codebuddy/settings.json`）：
 
 ```json

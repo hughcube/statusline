@@ -5,6 +5,7 @@
 //
 //	statusline bar   [--agent codebuddy|antigravity|opencode|claude|generic|auto] [--width N] [--format text|json] [--mcp] [--observe[=off]] [--debug]
 //	statusline title [--agent ...] [--debug]
+//	statusline init  <opencode|claude|codebuddy|antigravity|all> [--dry-run] [--uninstall] [--keep-sidebar] [--bin PATH] [--package SPEC]
 //	statusline --version
 //
 // Both subcommands read the host payload from stdin.
@@ -27,6 +28,7 @@ import (
 	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/diag"
 	"github.com/hughcube/statusline/internal/gitstats"
+	"github.com/hughcube/statusline/internal/setup"
 )
 
 // version is injected at build time: -ldflags "-X main.version=1.2.3"
@@ -50,6 +52,8 @@ func main() {
 		os.Exit(runBar(os.Args[2:]))
 	case "title":
 		os.Exit(runTitle(os.Args[2:]))
+	case "init", "setup":
+		os.Exit(runInit(os.Args[2:]))
 	case "__gitcache":
 		if len(os.Args) < 4 {
 			os.Exit(2)
@@ -86,10 +90,114 @@ func usage() {
 	fmt.Fprint(os.Stderr, "statusline — agent status bar / terminal title\n\n"+
 		"  statusline bar   [--agent NAME] [--width N] [--format text|json] [--mcp] [--observe[=off]] [--debug]\n"+
 		"  statusline title [--agent NAME] [--debug]\n"+
+		"  statusline init  <opencode|claude|codebuddy|antigravity|all> [--dry-run] [--uninstall] [--keep-sidebar] [--bin PATH] [--package SPEC]\n"+
 		"  statusline --version\n\n"+
 		"agent: auto(default) | codebuddy | antigravity | opencode | claude | generic\n"+
-		"payload is read from stdin.\n")
+		"init targets: opencode (oc) | claude (cc) | codebuddy (cb) | antigravity (agy) | all\n"+
+		"payload is read from stdin for bar/title.\n")
 }
+
+func runInit(args []string) int {
+	// Accept target either before or after flags (e.g. "init opencode --dry-run"
+	// or "init --dry-run opencode").
+	target := ""
+	flagArgs := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		target = args[0]
+		flagArgs = args[1:]
+	}
+
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	dryRun := fs.Bool("dry-run", false, "preview configuration changes without writing files")
+	uninstall := fs.Bool("uninstall", false, "remove statusline from the target agent config")
+	keepSidebar := fs.Bool("keep-sidebar", false, "(opencode) keep session.sidebar unchanged")
+	binCmd := fs.String("bin", setup.DefaultBinCommand, "statusline command path written to hook configs")
+	pkgSpec := fs.String("package", setup.DefaultOpenCodePackage, "(opencode) npm package spec written to cli.json")
+	var mcpOpt, obsOpt optBoolFlag
+	fs.Var(&mcpOpt, "mcp", "override --mcp flag in generated hook command (true|false)")
+	fs.Var(&obsOpt, "observe", "override --observe flag in generated hook command (true|false)")
+	fs.Usage = func() {
+		fmt.Fprint(os.Stderr, "Usage: statusline init <opencode|claude|codebuddy|antigravity|all> [flags]\n\n"+
+			"Configure one or all detected AI CLIs to use statusline.\n"+
+			"OpenCode installs @hughcube/statusline via ~/.config/opencode/cli.json and hides the sidebar.\n\n")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(flagArgs); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if target == "" && fs.NArg() > 0 {
+		target = fs.Arg(0)
+	}
+	if target == "" {
+		fs.Usage()
+		return 2
+	}
+
+	results, err := setup.Run(target, setup.Options{
+		BinCommand:  *binCmd,
+		PackageSpec: *pkgSpec,
+		DryRun:      *dryRun,
+		Uninstall:   *uninstall,
+		KeepSidebar: *keepSidebar,
+		MCP:         mcpOpt.ptr,
+		Observe:     obsOpt.ptr,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "statusline init: %v\n", err)
+		return 1
+	}
+
+	for _, r := range results {
+		prefix := ""
+		if *dryRun && r.Action != "unchanged" && r.Action != "skipped" {
+			prefix = "[dry-run] "
+		}
+		fmt.Printf("%s%-12s %-10s %s", prefix, r.Agent, r.Action, r.ConfigPath)
+		if r.BackupPath != "" {
+			fmt.Printf(" (backup: %s)", r.BackupPath)
+		}
+		fmt.Println()
+		if *dryRun && r.Preview != "" && r.Action != "unchanged" && r.Action != "skipped" {
+			fmt.Println(r.Preview)
+		}
+	}
+	return 0
+}
+
+// optBoolFlag records whether a boolean override was explicitly passed.
+type optBoolFlag struct {
+	ptr *bool
+}
+
+func (f *optBoolFlag) String() string {
+	if f.ptr == nil {
+		return "auto"
+	}
+	if *f.ptr {
+		return "true"
+	}
+	return "false"
+}
+
+func (f *optBoolFlag) Set(v string) error {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "1", "true", "yes", "on":
+		b := true
+		f.ptr = &b
+		return nil
+	case "0", "false", "no", "off":
+		b := false
+		f.ptr = &b
+		return nil
+	default:
+		return fmt.Errorf("invalid boolean value %q", v)
+	}
+}
+
+func (f *optBoolFlag) IsBoolFlag() bool { return true }
 
 type barJSON struct {
 	Agent    string       `json:"agent"`
