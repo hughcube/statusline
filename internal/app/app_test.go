@@ -204,3 +204,28 @@ func TestBarOpenCodePrefersLiveMCPCount(t *testing.T) {
 		t.Fatalf("expected disk fallback MCP×1 in line2, got %q", res.Layout.Line2)
 	}
 }
+
+func TestBarAntigravityRendersNativeSpeedOnLine1(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv("AI_CACHE_HOME", cacheDir)
+	t.Setenv("STATUSLINE_TESTING", "1")
+	clearObserveEnv(t)
+
+	payload := []byte(`{
+		"product": "antigravity",
+		"workspace": {"current_dir": "C:/fixture/project"},
+		"model": {"display_name": "Gemini 4 Neon (XHigh)"},
+		"version": "1.5.28",
+		"session_id": "11111111-2222-3333-4444-555555555555",
+		"context_window": {"context_window_size": 1048576, "total_input_tokens": 32800, "total_output_tokens": 7300, "cache_read_input_tokens": 25000},
+		"cost": {"tokens_per_second": 181.9},
+		"terminal_width": 160
+	}`)
+	res := BarWithOptions(payload, "auto", BarOptions{WidthOverride: 160})
+	if !strings.Contains(res.Layout.Line1Right, "181.9t/s") {
+		t.Fatalf("expected 181.9t/s on line1_right, got %q", res.Layout.Line1Right)
+	}
+	if strings.Contains(res.Layout.Line2, "181.9t/s") {
+		t.Fatalf("antigravity speed should stay on line1, not line2: %q", res.Layout.Line2)
+	}
+}

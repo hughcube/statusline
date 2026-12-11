@@ -169,6 +169,36 @@ func TestAntigravityCacheReadCurrentUsage(t *testing.T) {
 	}
 }
 
+func TestAntigravityNativeSpeedPayload(t *testing.T) {
+	p1 := Parse([]byte(`{
+		"product": "antigravity",
+		"session_id": "s1",
+		"cost": {"tokens_per_second": 181.9}
+	}`))
+	if got := (Antigravity{}).Parse(p1).SpeedTPS; got != 181.9 {
+		t.Fatalf("cost.tokens_per_second = %v, want 181.9", got)
+	}
+
+	p2 := Parse([]byte(`{
+		"product": "antigravity",
+		"session_id": "s2",
+		"decode_tokens_per_sec": 142.5
+	}`))
+	if got := (Antigravity{}).Parse(p2).SpeedTPS; got != 142.5 {
+		t.Fatalf("decode_tokens_per_sec = %v, want 142.5", got)
+	}
+
+	p3 := Parse([]byte(`{
+		"product": "antigravity",
+		"session_id": "s3",
+		"context_window": {"current_usage": {"output_tokens": 1000}},
+		"decode_duration_ms": 5000
+	}`))
+	if got := (Antigravity{}).Parse(p3).SpeedTPS; got != 200 {
+		t.Fatalf("computed decode_duration_ms speed = %v, want 200", got)
+	}
+}
+
 func TestClaudeDetectWithEmptyQuota(t *testing.T) {
 	payload := []byte(`{
 		"workspace": {"current_dir": "/path/to/project"},

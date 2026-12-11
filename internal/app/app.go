@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
+	"github.com/hughcube/statusline/internal/agyspeed"
 	"github.com/hughcube/statusline/internal/billing"
 	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/gitstats"
@@ -157,6 +158,11 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	}
 
 	t = mark("billing", t)
+
+	if a.Name() == "antigravity" && f.SpeedTPS < 0.05 && f.SessionID != "" {
+		f.SpeedTPS = agyspeed.Load(getCacheDir(), f.SessionID, f.OutTokens, budget.Allow)
+	}
+	t = mark("speed", t)
 
 	// Render before the side channel runs, so a slow write can never change the
 	// text the host will show. It can still delay the frame: budget.Allow() below
