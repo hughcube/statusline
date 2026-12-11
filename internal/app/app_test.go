@@ -98,6 +98,8 @@ func TestMCPCountSurvivesExhaustedBudget(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AI_CACHE_HOME", cacheDir)
 	clearObserveEnv(t)
+	t.Setenv("STATUSLINE_BILLING", "off")
+	t.Setenv("CODEBUDDY_AUTH_TOKEN", "")
 
 	proj := filepath.Join(home, "proj")
 	if err := os.MkdirAll(filepath.Join(home, ".codebuddy"), 0o755); err != nil {
@@ -227,5 +229,93 @@ func TestBarAntigravityRendersNativeSpeedOnLine2(t *testing.T) {
 	}
 	if strings.Contains(res.Layout.Line1Right, "181.9t/s") {
 		t.Fatalf("antigravity speed should be on line2, not line1: %q", res.Layout.Line1Right)
+	}
+}
+
+// TestCodeBuddySpeedFromTranscript pins the wiring: a payload build that
+// reports no speed is filled from the session transcript the payload names, and
+// a build that reports one keeps its own number. The transcript value excludes
+// the first-token wait, which is why it reads higher than the same call's
+// duration would suggest.
+func TestCodeBuddySpeedFromTranscript(t *testing.T) {
+	home := t.TempDir()
+	cacheDir := t.TempDir()
+	t.Setenv("AI_CACHE_HOME", cacheDir)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("STATUSLINE_TESTING", "")
+	t.Setenv("STATUSLINE_SPEED", "")
+	t.Setenv("STATUSLINE_BILLING", "off")
+	t.Setenv("CODEBUDDY_AUTH_TOKEN", "")
+
+	sid := "01a263e2-b95b-7524-ad27-4167f6f1575a"
+	dir := filepath.Join(home, ".codebuddy", "projects", "c-fixture-project")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(dir, sid+".jsonl")
+	// 400 tokens over 2000 ms of which 1000 ms was the first-token wait: the
+	// decode rate is 400 t/s, while the call as a whole is 200 t/s.
+	line := `{"type":"function_call","providerData":{"rawUsage":{"model_calls":[{"attempt_no":1,"output_tokens":400,"duration_ms":2000,"time_to_first_token_ms":1000}]}}}` + "\n"
+	if err := os.WriteFile(transcript, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := []byte(`{
+		"hook_event_name": "Status",
+		"session_id": "` + sid + `",
+		"transcript_path": "` + strings.ReplaceAll(transcript, `\`, `\\`) + `",
+		"workspace": {"current_dir": "C:/fixture/project"},
+		"model": {"display_name": "Deepseek-V4.1-Flash"},
+		"version": "2.138.0",
+		"cost": {"total_duration_ms": 9000},
+		"context_window": {"context_window_size": 1000000, "total_input_tokens": 1000, "total_output_tokens": 200}
+	}`)
+
+	res := BarWithOptions(payload, "codebuddy", BarOptions{WidthOverride: 200})
+	if res.Fields.SpeedTPS != 400 {
+		t.Fatalf("SpeedTPS = %v, want 400 (400 tokens / 1000 ms decode window)", res.Fields.SpeedTPS)
+	}
+	if !strings.Contains(res.Layout.Line1Right, "400.0t/s") {
+		t.Fatalf("line1.right does not show the speed: %q", res.Layout.Line1Right)
+	}
+
+	// A build that reports its own number wins over the transcript.
+	own := []byte(strings.Replace(string(payload), `"total_duration_ms": 9000`, `"total_duration_ms": 9000, "tokens_per_second": 88.5`, 1))
+	res = BarWithOptions(own, "codebuddy", BarOptions{WidthOverride: 200})
+	if res.Fields.SpeedTPS != 88.5 {
+		t.Fatalf("SpeedTPS = %v, want the payload's 88.5", res.Fields.SpeedTPS)
+	}
+}
+
+// TestBarWithCodeBuddyTokenNeverSpawnsFromTestBinary pins the fork-bomb fix:
+// even when STATUSLINE_TESTING is cleared and a live CODEBUDDY_AUTH_TOKEN is
+// inherited from the host environment with an empty cache dir, BarWithOptions
+// must never self-exec the go test binary as a detached __billingcache worker.
+func TestBarWithCodeBuddyTokenNeverSpawnsFromTestBinary(t *testing.T) {
+	home := t.TempDir()
+	cacheDir := t.TempDir()
+	t.Setenv("AI_CACHE_HOME", cacheDir)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("STATUSLINE_TESTING", "")
+	t.Setenv("STATUSLINE_BILLING", "")
+	t.Setenv("STATUSLINE_SPEED", "off")
+	t.Setenv("CODEBUDDY_AUTH_TOKEN", fakeJWT(map[string]string{"sub": "u-fork-guard", "nickname": "guard"}))
+
+	payload := []byte(`{
+		"hook_event_name": "Status",
+		"session_id": "fork-guard-session",
+		"workspace": {"current_dir": "C:/fixture/project"},
+		"model": {"display_name": "Demo"},
+		"version": "2.138.0"
+	}`)
+
+	BarWithOptions(payload, "codebuddy", BarOptions{WidthOverride: 160})
+	BarWithOptions(payload, "codebuddy", BarOptions{WidthOverride: 160})
+
+	locks, _ := filepath.Glob(filepath.Join(cacheDir, "statusline", "billing", "*.lock"))
+	if len(locks) != 0 {
+		t.Fatalf("billing lock left behind after suppressed test-binary spawn: %v", locks)
 	}
 }

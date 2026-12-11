@@ -218,8 +218,7 @@ func refreshAsync(path, root string) {
 		releaseLock(path)
 		return
 	}
-	exeLower := strings.ToLower(exe)
-	if strings.HasSuffix(exeLower, ".test") || strings.HasSuffix(exeLower, ".test.exe") {
+	if pathx.IsTestBinary(exe) {
 		releaseLock(path)
 		return
 	}

@@ -571,10 +571,18 @@ func writeFailure(path, msg string) {
 // spawnWorker starts a detached copy of this binary. The status bar returns
 // immediately; the child does the network I/O and writes the cache.
 func spawnWorker(agentName, path string) {
+	if Disabled() {
+		releaseLock(path)
+		return
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		releaseLock(path)
 		writeFailure(path, "cannot locate executable")
+		return
+	}
+	if pathx.IsTestBinary(exe) {
+		releaseLock(path)
 		return
 	}
 	cmd := exec.Command(exe, "__billingcache", agentName, path)

@@ -365,6 +365,28 @@ func TestLoadWithoutBillableAgent(t *testing.T) {
 	}
 }
 
+func TestSpawnWorkerRefusesTestBinary(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("STATUSLINE_TESTING", "")
+	t.Setenv("STATUSLINE_BILLING", "")
+	t.Setenv("CODEBUDDY_AUTH_TOKEN", "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXRlc3QiLCJuaWNrbmFtZSI6InRlc3QifQ.sig")
+
+	st := Load(dir, "codebuddy")
+	if st.Amount != "" {
+		t.Fatalf("uncached Load should not return an amount: %+v", st)
+	}
+	// spawnWorker must have bailed out and released its lock without writing a
+	// cache entry or spawning this test binary recursively.
+	locks, _ := filepath.Glob(filepath.Join(dir, "billing", "*.lock"))
+	if len(locks) != 0 {
+		t.Fatalf("lock leaked when test binary spawn was suppressed: %v", locks)
+	}
+	entries, _ := filepath.Glob(filepath.Join(dir, "billing", "*.json"))
+	if len(entries) != 0 {
+		t.Fatalf("test binary must not write failure cache on guarded spawn: %v", entries)
+	}
+}
+
 func BenchmarkLoadCacheHit(b *testing.B) {
 	b.Setenv("STATUSLINE_TESTING", "")
 	b.Setenv("STATUSLINE_BILLING", "")

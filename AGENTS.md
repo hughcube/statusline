@@ -188,6 +188,31 @@ only when `ANTHROPIC_BASE_URL` is the **official** host
 - The segment is `DeepSeek ¥10.26` at normal widths; the provider label is
   dropped first when the line gets tight, leaving `¥10.26`.
 
+## Decode speed (t/s)
+
+The segment is `%.1ft/s`, drawn only at 0.05 or above, and it is given up after
+cost but before duration when the line gets tight. Three sources, in order:
+
+| Agent | Source |
+| :--- | :--- |
+| opencode, antigravity | `cost.tokens_per_second` (plus the `decode_tokens_per_sec` / `tokens_per_second` aliases) in the payload |
+| antigravity, fallback | the per-generation record in its SQLite WAL (`internal/agyspeed`) |
+| codebuddy | `providerData.rawUsage.model_calls[]` in `transcript_path` (fallback: `~/.{code,work}buddy/projects/*/<sid>.jsonl`, `internal/cbspeed`) |
+
+CodeBuddy's payload carries no speed, and not every build carries a per-request
+duration either (`cost` may hold only `total_cost_usd` and `total_duration_ms`).
+A ratio built from those reads a few tok/s on a session whose individual
+generations decode at ~100 tok/s, so the number comes from the session
+transcript instead: `output_tokens * 1000 / (duration_ms - time_to_first_token_ms)`
+for the latest completed request, matching the per-generation decode quantity
+agyspeed produces. The reader caches the consumed file offset and a seal of the
+preceding bytes, so unchanged frames pay one `stat`, appends scan only the newly
+added bytes, and cold starts bound the read to the last 256 KiB. A turn that has
+not finished a generation yet keeps the previous reading instead of showing 0.
+
+`STATUSLINE_SPEED=off` turns both readers off. `STATUSLINE_TESTING=1` pins them
+off so golden frames stay deterministic.
+
 ## Capture layout
 
 Every frame lands in a directory named after the agent and the first eight
@@ -279,7 +304,7 @@ The host drops a frame that takes too long, so optional work is skippable:
 | :--- | :--- |
 | `STATUSLINE_BUDGET_MS` | wall-clock budget for one frame (default 400 ms, invalid values fall back) |
 | `STATUSLINE_HOST_LIMIT_MS` | wall clock the host gives one frame before it drops the line (default 5000 ms; that is CodeBuddy's own timeout, measured from its log) |
-| `stage` in a diag capture | per-stage milliseconds: `parse / mcp / git / billing / render / observe` |
+| `stage` in a diag capture | per-stage milliseconds: `parse / mcp / git / billing / speed / render / observe` |
 
 Past the budget the frame still renders, but MCP counting, observation writes and
 worker spawns are skipped; a denied spawn releases its lock so the next frame

@@ -12,6 +12,7 @@ import (
 	"github.com/hughcube/statusline/internal/agyspeed"
 	"github.com/hughcube/statusline/internal/billing"
 	"github.com/hughcube/statusline/internal/budget"
+	"github.com/hughcube/statusline/internal/cbspeed"
 	"github.com/hughcube/statusline/internal/gitstats"
 	"github.com/hughcube/statusline/internal/mcpcfg"
 	"github.com/hughcube/statusline/internal/observe"
@@ -159,8 +160,16 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 
 	t = mark("billing", t)
 
-	if a.Name() == "antigravity" && f.SpeedTPS < 0.05 && f.SessionID != "" {
-		f.SpeedTPS = agyspeed.Load(getCacheDir(), f.SessionID, f.OutTokens, budget.Allow)
+	// A decode speed the payload does not carry is read from the CLI's own
+	// on-disk state; both readers keep the last value under budget pressure and
+	// return 0 rather than a guess when they have nothing.
+	if f.SpeedTPS < 0.05 && f.SessionID != "" {
+		switch a.Name() {
+		case "antigravity":
+			f.SpeedTPS = agyspeed.Load(getCacheDir(), f.SessionID, f.OutTokens, budget.Allow)
+		case "codebuddy":
+			f.SpeedTPS = cbspeed.Load(getCacheDir(), f.SessionID, f.TranscriptPath, budget.Allow)
+		}
 	}
 	t = mark("speed", t)
 

@@ -67,7 +67,33 @@ func (CodeBuddy) Parse(p *Payload) *Fields {
 
 	f.CostUSD, _ = p.Float("cost", "total_cost_usd")
 	f.DurMS = p.Int("cost", "total_duration_ms")
+	f.SpeedTPS = parseCodeBuddySpeed(p)
+
+	// The host names the session transcript in its own payload, and that file
+	// records the timing of every provider call this session made. It is the
+	// only precise source for a decode speed: the payload itself carries no
+	// per-call timing (see internal/cbspeed).
+	f.TranscriptPath = p.Str("transcript_path")
 	return f
+}
+
+// parseCodeBuddySpeed reads a decode speed the CLI itself reports, using the
+// same candidate paths as antigravity. Today's builds ship none of them
+// (checked against 2.191.0: cost carries only total_cost_usd,
+// total_duration_ms and the line counts), so this stays 0 and the app layer
+// falls back to the transcript reader in internal/cbspeed. A build that starts
+// reporting its own number takes precedence without a code change.
+func parseCodeBuddySpeed(p *Payload) float64 {
+	for _, path := range [][]string{
+		{"cost", "tokens_per_second"},
+		{"decode_tokens_per_sec"},
+		{"tokens_per_second"},
+	} {
+		if v, ok := p.Float(path...); ok && v >= 0.05 {
+			return v
+		}
+	}
+	return 0
 }
 
 // BillingSources exposes the bearer that token-auth sessions carry in the

@@ -23,3 +23,13 @@ func TestNative(t *testing.T) {
 		t.Errorf("empty must stay empty: %q", got)
 	}
 }
+
+func TestIsTestBinary(t *testing.T) {
+	// Inside `go test`, flag "test.v" is always registered regardless of exe name.
+	if !IsTestBinary("/usr/local/bin/statusline") {
+		t.Fatal("IsTestBinary must return true inside go test even for a non-.test path")
+	}
+	if !IsTestBinary(`C:\Temp\app.test.exe`) {
+		t.Fatal("IsTestBinary must match .test.exe")
+	}
+}
