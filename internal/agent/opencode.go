@@ -80,7 +80,7 @@ func (OpenCode) Parse(p *Payload) *Fields {
 	}
 
 	f.CostUSD, _ = p.Float("cost", "total_cost_usd")
-	f.SpeedTPS, _ = p.Float("cost", "tokens_per_second")
+	f.SpeedTPS = parsePayloadSpeed(p)
 	f.DurMS = p.Int("cost", "total_duration_ms")
 
 	// OpenCode's TUI plugin knows the live connected MCP server count from

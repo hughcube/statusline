@@ -190,19 +190,28 @@ only when `ANTHROPIC_BASE_URL` is the **official** host
 
 ## Decode speed (t/s)
 
-The segment is `%.1ft/s`, drawn only at 0.05 or above. All three clients read
-it on **line 2, in front of the model segment** —
-`小蓝 (3,244) | 138.5t/s | DeepSeek-V4.1-Flash 1.0M max think` — so the same
-number occupies the same slot whichever host draws the bar, and line 1 keeps its
-room for path, git stats and the session title. Only opencode and antigravity
-move the duration with it; CodeBuddy keeps `cost.total_duration_ms` (a session
-wall clock, not a model property) beside the token counters on line 1, where it
-is given up after cost but before duration when the line gets tight. Three
-sources, in order:
+The segment is `%.1ft/s`, drawn only at 0.05 and above, and it has exactly one
+home: **line 2, in front of the model segment** —
+`小蓝 (3,244) | 160.1t/s | DeepSeek-V4.1-Flash 1.0M max think`. There is no
+per-client switch for this, in either direction (`render.Style` deliberately has
+no such field): `perfTailSeg` draws the rate and `perfSegAt` never does, so a new
+adapter cannot reintroduce the crowding line 1 used to have and a reader never
+has to look in two places. `internal/render/spec_test.go` asserts the rule over
+every client name, known and unknown. Line 1 keeps its room for path, git stats
+and the session title, and it ends with the duration: a session wall clock is
+usage, not a model property, so it never moves to line 2.
+
+Measured cost of the reading itself (`-tags diag`, stage `speed`, in-process):
+0 ms on an unchanged transcript, 3–4 ms when a row was appended or the cache is
+cold, and 3 ms on a 59 MB transcript as well — the 256 KiB tail cap keeps the
+cold read flat in file size. A frame that has already spent its budget skips the
+reading and renders without the segment rather than blocking or guessing.
+
+Who provides the number, in order:
 
 | Agent | Source |
 | :--- | :--- |
-| opencode, antigravity | `cost.tokens_per_second` (plus the `decode_tokens_per_sec` / `tokens_per_second` aliases) in the payload |
+| any client, payload first | `agent.parsePayloadSpeed`: `cost.tokens_per_second`, `decode_tokens_per_sec`, `tokens_per_second`, or `output_tokens` ÷ `decode_duration_ms` / `streaming_ms`. Every adapter calls it, so a host that starts reporting a rate needs no new code path |
 | antigravity, fallback | the per-generation record in its SQLite WAL (`internal/agyspeed`) |
 | codebuddy | `providerData.rawUsage.model_calls[]` in `transcript_path` (fallback: `~/.{code,work}buddy/projects/*/<sid>.jsonl`, `internal/cbspeed`) |
 

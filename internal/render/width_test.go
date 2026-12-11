@@ -77,16 +77,13 @@ func TestTruncDual(t *testing.T) {
 }
 
 func TestStyleFor(t *testing.T) {
-	// All three clients read the decode rate on line 2; only the two whose
-	// payload carries a session duration move that one along with it. CodeBuddy
-	// keeps it beside the token counters on line 1.
-	if s := StyleFor("codebuddy", 157); s.Container != 156 || s.ByteLimit != 157 || !s.Cursor || !s.SpeedOnLine2 || s.DurationOnLine2 {
+	if s := StyleFor("codebuddy", 157); s.Container != 156 || s.ByteLimit != 157 || !s.Cursor {
 		t.Errorf("codebuddy style 错误: %+v", s)
 	}
-	if s := StyleFor("antigravity", 120); s.Container != 120 || s.ByteLimit != 0 || s.Cursor || !s.SpeedOnLine2 || !s.DurationOnLine2 {
+	if s := StyleFor("antigravity", 120); s.Container != 120 || s.ByteLimit != 0 || s.Cursor {
 		t.Errorf("antigravity style 错误: %+v", s)
 	}
-	if s := StyleFor("opencode", 120); !s.SpeedOnLine2 || !s.DurationOnLine2 {
+	if s := StyleFor("opencode", 120); s.Container != 120 {
 		t.Errorf("opencode style 错误: %+v", s)
 	}
 	if s := StyleFor("claude", 120); s.Container != 116 {

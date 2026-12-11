@@ -42,29 +42,20 @@ type Style struct {
 	ByteLimit int
 	// Cursor selects CSI cursor positioning (CodeBuddy) instead of ESC0 + spaces.
 	Cursor bool
-	// SpeedOnLine2 moves the decode speed (t/s) off line 1 onto line 2, right
-	// before the model segment. opencode, antigravity and codebuddy all read the
-	// rate there, so the same number sits in the same place whichever host
-	// draws the bar; line 1 keeps its horizontal space for path, git stats and
-	// the session title.
-	SpeedOnLine2 bool
-
-	// DurationOnLine2 moves the duration onto line 2 with the speed. CodeBuddy
-	// leaves it on line 1: its cost.total_duration_ms is the session's wall
-	// clock, which reads next to the token counters, and its line 2 is fitted by
-	// a byte budget where a CJK account name already competes for room.
-	DurationOnLine2 bool
+	// Decode speed has no switch here on purpose. Line 2 always carries the
+	// rate (see perfTailSeg) and line 1 never does: one reading, one position,
+	// whichever host draws the bar. A per-client flag would let a new adapter
+	// reintroduce the crowding line 1 used to have, and the reader would have to
+	// look in two places for the same number.
 }
 
 // StyleFor returns the container constraints for a client.
 func StyleFor(client string, probeW int) Style {
 	switch client {
 	case "codebuddy":
-		return Style{Container: probeW - 1, ByteLimit: probeW, Cursor: true, SpeedOnLine2: true}
-	case "antigravity":
-		return Style{Container: probeW, SpeedOnLine2: true, DurationOnLine2: true}
-	case "opencode":
-		return Style{Container: probeW, SpeedOnLine2: true, DurationOnLine2: true}
+		return Style{Container: probeW - 1, ByteLimit: probeW, Cursor: true}
+	case "antigravity", "opencode":
+		return Style{Container: probeW}
 	default:
 		return Style{Container: probeW - 4}
 	}
@@ -122,7 +113,7 @@ func BuildLayout(f *agent.Fields, client string, probeW int, git Git, bill Billi
 	// width.
 	var l1l, l1r string
 	gap := 1
-	for _, perf := range perfTiers(f, st.SpeedOnLine2, st.DurationOnLine2) {
+	for _, perf := range perfTiers(f) {
 		l1l, l1r, gap = layoutLine1(f, disp, gitSeg, ctx, perf, st, wt)
 		if fitsLine(l1l, l1r, gap, st, wt) {
 			break
@@ -221,15 +212,15 @@ func contextSegWithPct(f *agent.Fields) (string, int) {
 	return fmt.Sprintf("%s(%d%%)", FmtTokens(used), pct), pct
 }
 
-// perfSeg renders In/Out[/Cache][/CacheWrite][/$cost][/speed][/duration].
-func perfSeg(f *agent.Fields) string { return perfSegAt(f, 0, false, false) }
+// perfSeg renders In/Out[/Cache][/CacheWrite][/$cost][/duration].
+func perfSeg(f *agent.Fields) string { return perfSegAt(f, 0) }
 
 // perfSegAt renders the usage segment with an explicit drop level. Higher
-// levels give up the tail first: duration, speed and cost are the values a
-// reader can also find elsewhere, the cache counters next; the token pair
-// never goes. The two tail values are drawn here only when the client keeps
-// them on line 1.
-func perfSegAt(f *agent.Fields, lvl int, speedOnLine2, durationOnLine2 bool) string {
+// levels give up the tail first: duration and cost are the values a reader can
+// also find elsewhere, the cache counters next; the token pair never goes.
+// The decode rate is not part of this segment: it is drawn on line 2 by
+// perfTailSeg for every client.
+func perfSegAt(f *agent.Fields, lvl int) string {
 	parts := []string{"In:" + FmtTokens(f.InTokens) + " Out:" + FmtTokens(f.OutTokens)}
 	if lvl <= 5 && f.CacheRead > 0 {
 		parts[0] += " Cache:" + FmtTokens(f.CacheRead)
@@ -244,38 +235,30 @@ func perfSegAt(f *agent.Fields, lvl int, speedOnLine2, durationOnLine2 bool) str
 			parts = append(parts, "$"+cn)
 		}
 	}
-	if lvl <= 2 && !speedOnLine2 && f.SpeedTPS >= 0.05 {
-		parts = append(parts, fmt.Sprintf("%.1ft/s", f.SpeedTPS))
-	}
-	if lvl <= 1 && !durationOnLine2 && f.DurMS > 0 {
+	if lvl <= 1 && f.DurMS > 0 {
 		parts = append(parts, FmtDuration(f.DurMS))
 	}
 	return strings.Join(parts, " ")
 }
 
-// perfTailSeg renders the line-2 tail: the decode speed, and the duration when
-// the client moves that one too. It keeps the line-1 drop order, so the
-// duration yields at level 2 and both are gone from level 3 on.
-func perfTailSeg(f *agent.Fields, lvl int, withDuration bool) string {
-	if lvl > 2 {
+// perfTailSeg renders the one value line 2 owes the reader: the decode rate,
+// in front of the model segment, so \"160.1t/s\" is where the eye already goes
+// for the model name. It is drawn only at 0.05 and above, and it yields at
+// level 3 together with the MCP count. The duration never appears here: a
+// session wall clock is usage, and usage stays on line 1.
+func perfTailSeg(f *agent.Fields, lvl int) string {
+	if lvl > 2 || f.SpeedTPS < 0.05 {
 		return ""
 	}
-	var parts []string
-	if f.SpeedTPS >= 0.05 {
-		parts = append(parts, fmt.Sprintf("%.1ft/s", f.SpeedTPS))
-	}
-	if withDuration && lvl <= 1 && f.DurMS > 0 {
-		parts = append(parts, FmtDuration(f.DurMS))
-	}
-	return strings.Join(parts, " ")
+	return fmt.Sprintf("%.1ft/s", f.SpeedTPS)
 }
 
 // perfTiers lists the usage segment from richest to plainest, without
 // duplicates, so the fit loop never tries the same string twice.
-func perfTiers(f *agent.Fields, speedOnLine2, durationOnLine2 bool) []string {
+func perfTiers(f *agent.Fields) []string {
 	out := make([]string, 0, 7)
 	for lvl := 0; lvl <= 6; lvl++ {
-		s := perfSegAt(f, lvl, speedOnLine2, durationOnLine2)
+		s := perfSegAt(f, lvl)
 		if len(out) > 0 && out[len(out)-1] == s {
 			continue
 		}
@@ -464,10 +447,8 @@ func line2At(f *agent.Fields, st Style, lvl, wt int, bill Billing) string {
 		parts = append(parts, cu)
 	}
 
-	if st.SpeedOnLine2 {
-		if pt := perfTailSeg(f, lvl, st.DurationOnLine2); pt != "" {
-			parts = append(parts, pt)
-		}
+	if pt := perfTailSeg(f, lvl); pt != "" {
+		parts = append(parts, pt)
 	}
 
 	// MCP follows the same degradation tier as the version: it is useful

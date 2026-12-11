@@ -89,6 +89,7 @@ func (Claude) Parse(p *Payload) *Fields {
 	}
 	f.CostUSD, _ = p.Float("cost", "total_cost_usd")
 	f.DurMS = p.Int("cost", "total_duration_ms")
+	f.SpeedTPS = parsePayloadSpeed(p)
 
 	// rate_limits carry used percentages and absolute reset times (Unix
 	// seconds). Truncate the percentages like the shell version did, and keep

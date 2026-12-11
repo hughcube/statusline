@@ -89,16 +89,19 @@ func (Antigravity) Parse(p *Payload) *Fields {
 		f.Sandbox = v
 	}
 	f.CostUSD, _ = p.Float("cost", "total_cost_usd")
-	f.SpeedTPS = parseAntigravitySpeed(p)
+	f.SpeedTPS = parsePayloadSpeed(p)
 	f.DurMS = p.Int("cost", "total_duration_ms")
 
 	f.Quotas = parseAntigravityQuotas(p)
 	return f
 }
 
-// parseAntigravitySpeed reads a native generation speed from the payload when
-// present (forward-compatible with upstream turn-timing fields).
-func parseAntigravitySpeed(p *Payload) float64 {
+// parsePayloadSpeed reads a decode speed a host states outright, under any of
+// the names in the wild, and otherwise derives one from a token count and the
+// streaming window it was produced in. Every adapter calls it, so a client that
+// starts reporting a rate gets it drawn on line 2 without a new code path; a
+// client that reports none is simply left without the segment.
+func parsePayloadSpeed(p *Payload) float64 {
 	for _, path := range [][]string{
 		{"cost", "tokens_per_second"},
 		{"decode_tokens_per_sec"},

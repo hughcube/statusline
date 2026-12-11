@@ -24,5 +24,6 @@ func (Generic) Parse(p *Payload) *Fields {
 	f.CtxSize = p.IntAny([]string{"context_window", "context_window_size"}, []string{"context_window_size"})
 	f.DurMS = p.Int("cost", "total_duration_ms")
 	f.CostUSD, _ = p.Float("cost", "total_cost_usd")
+	f.SpeedTPS = parsePayloadSpeed(p)
 	return f
 }
