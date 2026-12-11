@@ -205,7 +205,7 @@ func TestBarOpenCodePrefersLiveMCPCount(t *testing.T) {
 	}
 }
 
-func TestBarAntigravityRendersNativeSpeedOnLine1(t *testing.T) {
+func TestBarAntigravityRendersNativeSpeedOnLine2(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv("AI_CACHE_HOME", cacheDir)
 	t.Setenv("STATUSLINE_TESTING", "1")
@@ -222,10 +222,10 @@ func TestBarAntigravityRendersNativeSpeedOnLine1(t *testing.T) {
 		"terminal_width": 160
 	}`)
 	res := BarWithOptions(payload, "auto", BarOptions{WidthOverride: 160})
-	if !strings.Contains(res.Layout.Line1Right, "181.9t/s") {
-		t.Fatalf("expected 181.9t/s on line1_right, got %q", res.Layout.Line1Right)
+	if !strings.Contains(res.Layout.Line2, "181.9t/s") {
+		t.Fatalf("expected 181.9t/s on line2, got %q", res.Layout.Line2)
 	}
-	if strings.Contains(res.Layout.Line2, "181.9t/s") {
-		t.Fatalf("antigravity speed should stay on line1, not line2: %q", res.Layout.Line2)
+	if strings.Contains(res.Layout.Line1Right, "181.9t/s") {
+		t.Fatalf("antigravity speed should be on line2, not line1: %q", res.Layout.Line1Right)
 	}
 }
