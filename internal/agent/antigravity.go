@@ -89,10 +89,39 @@ func (Antigravity) Parse(p *Payload) *Fields {
 		f.Sandbox = v
 	}
 	f.CostUSD, _ = p.Float("cost", "total_cost_usd")
+	f.SpeedTPS = parseAntigravitySpeed(p)
 	f.DurMS = p.Int("cost", "total_duration_ms")
 
 	f.Quotas = parseAntigravityQuotas(p)
 	return f
+}
+
+// parseAntigravitySpeed reads a native generation speed from the payload when
+// present (forward-compatible with upstream turn-timing fields).
+func parseAntigravitySpeed(p *Payload) float64 {
+	for _, path := range [][]string{
+		{"cost", "tokens_per_second"},
+		{"decode_tokens_per_sec"},
+		{"tokens_per_second"},
+	} {
+		if v, ok := p.Float(path...); ok && v >= 0.05 {
+			return v
+		}
+	}
+	if out := p.Int("context_window", "current_usage", "output_tokens"); out > 0 {
+		for _, path := range [][]string{
+			{"decode_duration_ms"},
+			{"streaming_ms"},
+			{"timing", "decode_duration_ms"},
+		} {
+			if ms, ok := p.Float(path...); ok && ms >= 100 {
+				if tps := float64(out) * 1000.0 / ms; tps >= 0.05 && tps <= 2000 {
+					return tps
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // parseAntigravityQuotas flattens the three quota shapes into one list.
