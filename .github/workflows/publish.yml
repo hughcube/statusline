@@ -2,7 +2,7 @@ name: CI & Publish
 
 on:
   push:
-    branches: ['main', 'master']
+    branches: ['master']
     tags: ['v*']
   pull_request:
 
@@ -61,9 +61,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout -B main FETCH_HEAD
+          git fetch origin master
+          git checkout -B master FETCH_HEAD
           (cd packages/statusline && npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version)
           git add packages/statusline/package.json
           git diff --staged --quiet || git commit -m "chore: release ${GITHUB_REF_NAME} [skip ci]"
-          git push origin main
+          git push origin master
