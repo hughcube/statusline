@@ -40,6 +40,13 @@ const (
 	minStreamTokens = 50
 	maxDecodeTPS    = 800.0
 
+	// Short streams (<2s or <250 tokens) pack first-chunk tokens into a tiny
+	// streaming_duration window, inflating reported decode rates. Prefer a
+	// recent sustained generation when one exists in the lookback window, and
+	// fall back to shorter valid rows only at the start of a session.
+	sustainedStreamMS     = 2000.0
+	sustainedStreamTokens = 250
+
 	pruneInterval = time.Hour
 	recordMaxAge  = 14 * 24 * time.Hour
 	tmpMaxAge     = time.Hour
@@ -261,6 +268,7 @@ func readLatestSpeed(dbPath, walPath string, prevWAL *walState, cachedRoot uint3
 	out.GenRoot = root
 	out.WAL = nextWAL
 
+	var fallback speedResult
 	err = sr.walkTableReverse(root, maxLookbackRows, func(rowid int64, cell *cellPayload) bool {
 		br := newBlobReader(sr, cell)
 		dataLen, ok := seekGenDataColumn(br)
@@ -271,18 +279,36 @@ func readLatestSpeed(dbPath, walPath string, prevWAL *walState, cachedRoot uint3
 		if !ok {
 			return true
 		}
-		if tps, valid := computeTPS(m); valid {
+		tps, valid := computeTPS(m)
+		if !valid {
+			return true
+		}
+		if isSustainedDecode(m) {
 			out.SpeedTPS = tps
 			out.GenIdx = rowid
 			out.Found = true
 			return false
+		}
+		if !fallback.Found {
+			fallback.SpeedTPS = tps
+			fallback.GenIdx = rowid
+			fallback.Found = true
 		}
 		return true
 	})
 	if err != nil {
 		return out, err
 	}
+	if !out.Found && fallback.Found {
+		out.SpeedTPS = fallback.SpeedTPS
+		out.GenIdx = fallback.GenIdx
+		out.Found = true
+	}
 	return out, nil
+}
+
+func isSustainedDecode(m genMetrics) bool {
+	return m.OutputTokens >= sustainedStreamTokens && m.StreamingMS >= sustainedStreamMS
 }
 
 func computeTPS(m genMetrics) (float64, bool) {

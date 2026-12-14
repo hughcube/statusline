@@ -368,6 +368,40 @@ func TestLookbackSkipsErrorAndZeroOutputRows(t *testing.T) {
 	assertNear(t, got, 250.0, 0.05)
 }
 
+func TestLookbackPrefersSustainedOverShortBurst(t *testing.T) {
+	appData := t.TempDir()
+	cacheDir := t.TempDir()
+	sid := "22222222-3333-4444-5555-777777777777"
+
+	sustained := encodeGenBlob(7814, 58, 228_000_000, 36, 925_000_000, 0, 0) // 211.6 t/s
+	shortBurst := encodeGenBlob(215, 198, 420_000_000, 0, 747_000_000, 0, 0) // 287.8 t/s short burst
+
+	pages := buildSQLiteDB(4096, []testRow{
+		{rowid: 1, payload: buildGenRecord(sustained)},
+		{rowid: 2, payload: buildGenRecord(shortBurst)},
+	})
+	writeDBFile(t, filepath.Join(appData, "conversations", sid+".db"), pages)
+
+	got := LoadFromDir(appData, cacheDir, sid, 8029, nil)
+	assertNear(t, got, 211.618, 0.1)
+}
+
+func TestLookbackFallsBackToShortValidWhenNoSustainedRow(t *testing.T) {
+	appData := t.TempDir()
+	cacheDir := t.TempDir()
+	sid := "22222222-3333-4444-5555-888888888888"
+
+	shortValid := encodeGenBlob(200, 4, 0, 0, 800_000_000, 0, 0) // 250.0 t/s, < 2s
+
+	pages := buildSQLiteDB(4096, []testRow{
+		{rowid: 1, payload: buildGenRecord(shortValid)},
+	})
+	writeDBFile(t, filepath.Join(appData, "conversations", sid+".db"), pages)
+
+	got := LoadFromDir(appData, cacheDir, sid, 200, nil)
+	assertNear(t, got, 250.0, 0.05)
+}
+
 func TestWALOverlayIncrementalUncommittedAndCheckpoint(t *testing.T) {
 	appData := t.TempDir()
 	cacheDir := t.TempDir()
