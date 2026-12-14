@@ -214,7 +214,7 @@ Who provides the number, in order:
 | Agent | Source |
 | :--- | :--- |
 | any client, payload first | `agent.parsePayloadSpeed`: `cost.tokens_per_second`, `decode_tokens_per_sec`, `tokens_per_second`, or `output_tokens` ÷ `decode_duration_ms` / `streaming_ms`. Every adapter calls it, so a host that starts reporting a rate needs no new code path |
-| antigravity, fallback | the per-generation record in its SQLite WAL (`internal/agyspeed`) |
+| antigravity, fallback | median of up to 5 recent sustained per-generation records in its SQLite WAL (`internal/agyspeed`) |
 | codebuddy | `providerData.rawUsage.model_calls[]` in `transcript_path` (fallback: `~/.{code,work}buddy/projects/*/<sid>.jsonl`, `internal/cbspeed`) |
 
 CodeBuddy's payload carries no speed, and not every build carries a per-request

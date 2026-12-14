@@ -23,6 +23,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -46,6 +47,7 @@ const (
 	// fall back to shorter valid rows only at the start of a session.
 	sustainedStreamMS     = 2000.0
 	sustainedStreamTokens = 250
+	sustainedWindow       = 5
 
 	pruneInterval = time.Hour
 	recordMaxAge  = 14 * 24 * time.Hour
@@ -268,7 +270,10 @@ func readLatestSpeed(dbPath, walPath string, prevWAL *walState, cachedRoot uint3
 	out.GenRoot = root
 	out.WAL = nextWAL
 
-	var fallback speedResult
+	var sustained []float64
+	var sustainedLatestRow int64
+	var fallback []float64
+	var fallbackLatestRow int64
 	err = sr.walkTableReverse(root, maxLookbackRows, func(rowid int64, cell *cellPayload) bool {
 		br := newBlobReader(sr, cell)
 		dataLen, ok := seekGenDataColumn(br)
@@ -284,24 +289,30 @@ func readLatestSpeed(dbPath, walPath string, prevWAL *walState, cachedRoot uint3
 			return true
 		}
 		if isSustainedDecode(m) {
-			out.SpeedTPS = tps
-			out.GenIdx = rowid
-			out.Found = true
-			return false
+			if len(sustained) == 0 {
+				sustainedLatestRow = rowid
+			}
+			sustained = append(sustained, tps)
+			return len(sustained) < sustainedWindow
 		}
-		if !fallback.Found {
-			fallback.SpeedTPS = tps
-			fallback.GenIdx = rowid
-			fallback.Found = true
+		if len(fallback) < sustainedWindow {
+			if len(fallback) == 0 {
+				fallbackLatestRow = rowid
+			}
+			fallback = append(fallback, tps)
 		}
 		return true
 	})
 	if err != nil {
 		return out, err
 	}
-	if !out.Found && fallback.Found {
-		out.SpeedTPS = fallback.SpeedTPS
-		out.GenIdx = fallback.GenIdx
+	if len(sustained) > 0 {
+		out.SpeedTPS = medianTPS(sustained)
+		out.GenIdx = sustainedLatestRow
+		out.Found = true
+	} else if len(fallback) > 0 {
+		out.SpeedTPS = medianTPS(fallback)
+		out.GenIdx = fallbackLatestRow
 		out.Found = true
 	}
 	return out, nil
@@ -309,6 +320,19 @@ func readLatestSpeed(dbPath, walPath string, prevWAL *walState, cachedRoot uint3
 
 func isSustainedDecode(m genMetrics) bool {
 	return m.OutputTokens >= sustainedStreamTokens && m.StreamingMS >= sustainedStreamMS
+}
+
+func medianTPS(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	cp := slices.Clone(vals)
+	slices.Sort(cp)
+	mid := len(cp) / 2
+	if len(cp)%2 == 1 {
+		return cp[mid]
+	}
+	return (cp[mid-1] + cp[mid]) / 2.0
 }
 
 func computeTPS(m genMetrics) (float64, bool) {

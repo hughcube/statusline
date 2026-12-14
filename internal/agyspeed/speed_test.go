@@ -336,14 +336,14 @@ func TestOverflowSkip800KBAndDecodeTPS(t *testing.T) {
 	writeDBFile(t, dbPath, pages)
 
 	got := LoadFromDir(appData, cacheDir, sid, 2229, nil)
-	assertNear(t, got, 181.518, 0.05)
+	assertNear(t, got, 140.759, 0.05)
 
 	// Hot path hit: identical stat returns exact cached value.
 	got2 := LoadFromDir(appData, cacheDir, sid, 2229, func() bool {
 		t.Fatal("hot cache hit must not invoke budget check or re-read DB")
 		return false
 	})
-	assertNear(t, got2, 181.518, 0.05)
+	assertNear(t, got2, 140.759, 0.05)
 }
 
 func TestLookbackSkipsErrorAndZeroOutputRows(t *testing.T) {
@@ -402,6 +402,26 @@ func TestLookbackFallsBackToShortValidWhenNoSustainedRow(t *testing.T) {
 	assertNear(t, got, 250.0, 0.05)
 }
 
+func TestSustainedMedianDampensSingleSpike(t *testing.T) {
+	appData := t.TempDir()
+	cacheDir := t.TempDir()
+	sid := "22222222-3333-4444-5555-999999999999"
+
+	// 5 sustained generations plus a 534 t/s tool-call burst at the end:
+	// median of [220, 235, 240, 305, 534] = 240 t/s.
+	pages := buildSQLiteDB(4096, []testRow{
+		{rowid: 1, payload: buildGenRecord(encodeGenBlob(2200, 10, 0, 10, 0, 0, 0))},      // 220 t/s
+		{rowid: 2, payload: buildGenRecord(encodeGenBlob(2350, 10, 0, 10, 0, 0, 0))},      // 235 t/s
+		{rowid: 3, payload: buildGenRecord(encodeGenBlob(2400, 10, 0, 10, 0, 0, 0))},      // 240 t/s
+		{rowid: 4, payload: buildGenRecord(encodeGenBlob(3050, 10, 0, 10, 0, 0, 0))},      // 305 t/s
+		{rowid: 5, payload: buildGenRecord(encodeGenBlob(1403, 32, 0, 2, 627_000_000, 0, 0))}, // 534 t/s spike
+	})
+	writeDBFile(t, filepath.Join(appData, "conversations", sid+".db"), pages)
+
+	got := LoadFromDir(appData, cacheDir, sid, 11403, nil)
+	assertNear(t, got, 240.0, 0.05)
+}
+
 func TestWALOverlayIncrementalUncommittedAndCheckpoint(t *testing.T) {
 	appData := t.TempDir()
 	cacheDir := t.TempDir()
@@ -443,7 +463,7 @@ func TestWALOverlayIncrementalUncommittedAndCheckpoint(t *testing.T) {
 	}
 
 	got := LoadFromDir(appData, cacheDir, sid, 2500, nil)
-	assertNear(t, got, 150.0, 0.05)
+	assertNear(t, got, 125.0, 0.05) // median of [100, 150]
 
 	// Append a real commit 2 (row 3 -> 240.0 t/s) starting cleanly after commit 1.
 	row3 := encodeGenBlob(2400, 2, 0, 10, 0, 0, 0)
@@ -465,9 +485,9 @@ func TestWALOverlayIncrementalUncommittedAndCheckpoint(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(walPath, future, future)
 
-	// Incremental WAL scan picks up row 3 (240.0 t/s) even if outTokens did not advance.
+	// Incremental WAL scan picks up row 3 -> median of [100, 150, 240] = 150.0 t/s.
 	got3 := LoadFromDir(appData, cacheDir, sid, 2500, nil)
-	assertNear(t, got3, 240.0, 0.05)
+	assertNear(t, got3, 150.0, 0.05)
 
 	// Simulate in-place WAL append with identical file size and mtime (NTFS delayed
 	// metadata flush): walProbeUnchanged must still detect the new frame at WALOff.
@@ -486,8 +506,8 @@ func TestWALOverlayIncrementalUncommittedAndCheckpoint(t *testing.T) {
 	}
 	futurePad := future.Add(1 * time.Second)
 	_ = os.Chtimes(walPath, futurePad, futurePad)
-	// Warm cache at padded walSize (still at row 3 = 240 t/s).
-	assertNear(t, LoadFromDir(appData, cacheDir, sid, 4900, nil), 240.0, 0.05)
+	// Warm cache at padded walSize (still at [100, 150, 240] -> 150 t/s).
+	assertNear(t, LoadFromDir(appData, cacheDir, sid, 4900, nil), 150.0, 0.05)
 	cacheStat, err := os.Stat(walPath)
 	if err != nil {
 		t.Fatal(err)
@@ -499,7 +519,7 @@ func TestWALOverlayIncrementalUncommittedAndCheckpoint(t *testing.T) {
 	}
 	_ = os.Chtimes(walPath, cacheStat.ModTime(), cacheStat.ModTime())
 	got3b := LoadFromDir(appData, cacheDir, sid, 4900, nil)
-	assertNear(t, got3b, 285.0, 0.05)
+	assertNear(t, got3b, 195.0, 0.05) // median of [100, 150, 240, 285]
 
 	// Simulate WAL reset / checkpoint with new salts and row 4 (310.0 t/s).
 	row4 := encodeGenBlob(3100, 2, 0, 10, 0, 0, 0)
@@ -586,9 +606,9 @@ func TestWALBudgetInterruptionResumesNextFrame(t *testing.T) {
 		t.Fatalf("expected partial WAL progress to be saved, ok=%v off=%d", ok, hdr.WALOff)
 	}
 
-	// Frame 2: resumes from hdr.WALOff and finishes the remaining frames to read 275 t/s.
+	// Frame 2: resumes from hdr.WALOff and finishes the remaining frames to read median([100, 275]) = 187.5 t/s.
 	got2 := LoadFromDir(appData, cacheDir, sid, 3750, func() bool { return true })
-	assertNear(t, got2, 275.0, 0.05)
+	assertNear(t, got2, 187.5, 0.05)
 }
 
 func TestDisabledAndUnsafeSessionID(t *testing.T) {
