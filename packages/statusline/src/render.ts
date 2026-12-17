@@ -65,6 +65,7 @@ export interface RenderLayout {
 export interface RenderOptions {
   homeDir?: string
   haikitAccount?: string
+  haikitAccountMultiplier?: string
   // There is deliberately no "where does the speed go" option: the rate is
   // drawn on line 2 in front of the model for every client, and line 1 never
   // carries it. See internal/render/bar.go in the Go tree.
@@ -216,13 +217,38 @@ function isMultiplier(s: string): boolean {
   return true
 }
 
+function trailingMultiplierIndex(s: string): number {
+  if (s.length < 3 || (s[s.length - 1] !== "x" && s[s.length - 1] !== "X")) return -1
+  let i = s.length - 2
+  let seenDot = false
+  let seenDigit = false
+  while (i >= 0) {
+    const ch = s[i]
+    if (ch >= "0" && ch <= "9") {
+      seenDigit = true
+      i--
+      continue
+    }
+    if (ch === "." && !seenDot && seenDigit) {
+      seenDot = true
+      i--
+      continue
+    }
+    break
+  }
+  if (!seenDigit || i < 0 || s[i + 1] === ".") return -1
+  return i + 1
+}
+
 function appendTrial(plan: string): string {
   const idx = plan.indexOf(" ")
   if (idx >= 0) {
     const head = plan.slice(0, idx)
     const tail = plan.slice(idx + 1)
-    if (isMultiplier(tail)) return `${head}${TRIAL_SUFFIX} ${tail}`
+    if (isMultiplier(tail)) return `${head}${TRIAL_SUFFIX}${tail}`
   }
+  const mIdx = trailingMultiplierIndex(plan)
+  if (mIdx > 0) return `${plan.slice(0, mIdx)}${TRIAL_SUFFIX}${plan.slice(mIdx)}`
   return `${plan}${TRIAL_SUFFIX}`
 }
 
@@ -488,15 +514,67 @@ function billingSeg(b: RenderBilling, lvl: number): string {
   return seg
 }
 
-function accountText(f: RenderFields, haikitAccount?: string): string {
-  const raw = oneLine(haikitAccount || f.email || "")
-  if (!raw) return ""
-  return truncHead(raw, 40)
+function rawAccountText(f: RenderFields, haikitAccount?: string): string {
+  return oneLine(haikitAccount || f.email || "")
 }
 
-function buildAccountSeg(f: RenderFields, lvl: number, avail: number, haikitAccount?: string): string {
-  const acct = accountText(f, haikitAccount)
-  const plan = planName(f.planTier ?? "")
+function formatMultiplierTag(w: unknown): string {
+  if (typeof w !== "number" || !Number.isFinite(w) || w <= 0) return ""
+  const rounded = Math.round(w)
+  if (Math.abs(w - rounded) < 1e-9) return `${rounded}x`
+  const val = Math.round(w * 10000) / 10000
+  return `${val}x`
+}
+
+function parseAccountMultiplier(raw: string): { value: number; email: string } | null {
+  if (raw.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as { email?: unknown; multiplier?: unknown }
+      if (!parsed || typeof parsed !== "object") return null
+      if (typeof parsed.multiplier !== "number" || !Number.isFinite(parsed.multiplier) || parsed.multiplier <= 0) {
+        return null
+      }
+      return {
+        value: parsed.multiplier,
+        email: typeof parsed.email === "string" ? oneLine(parsed.email) : "",
+      }
+    } catch {
+      return null
+    }
+  }
+  const stripped = raw.replace(/[xX]$/, "").trim()
+  if (!stripped) return null
+  const num = Number(stripped)
+  if (!Number.isFinite(num) || num <= 0) return null
+  return { value: num, email: "" }
+}
+
+function applyUltraMultiplier(plan: string, acct: string, rawMult?: string): string {
+  const raw = (rawMult ?? "").trim()
+  if (!plan || !raw) return plan
+  const dotIdx = plan.indexOf("·")
+  const head = dotIdx >= 0 ? plan.slice(0, dotIdx) : plan
+  const rest = dotIdx >= 0 ? plan.slice(dotIdx + 1) : ""
+  if (!head.toLowerCase().includes("ultra")) return plan
+  if (trailingMultiplierIndex(head) > 0) return plan
+  const parsed = parseAccountMultiplier(raw)
+  if (!parsed) return plan
+  if (parsed.email && parsed.email.toLowerCase() !== acct.toLowerCase()) return plan
+  const tag = formatMultiplierTag(parsed.value)
+  if (!tag) return plan
+  return dotIdx >= 0 ? `${head}${tag}·${rest}` : `${head}${tag}`
+}
+
+function buildAccountSeg(
+  f: RenderFields,
+  lvl: number,
+  avail: number,
+  haikitAccount?: string,
+  haikitAccountMultiplier?: string,
+): string {
+  const rawAcct = rawAccountText(f, haikitAccount)
+  const acct = rawAcct ? truncHead(rawAcct, 40) : ""
+  const plan = applyUltraMultiplier(planName(f.planTier ?? ""), rawAcct, haikitAccountMultiplier)
   if (!acct && !plan) return ""
   if (!acct) {
     if (lvl <= 2 && segWidth(plan) <= avail) return plan
@@ -526,6 +604,7 @@ function line2At(
   wt: number,
   bill: RenderBilling,
   haikitAccount?: string,
+  haikitAccountMultiplier?: string,
 ): string {
   const parts: string[] = []
   const b = billingSeg(bill, lvl)
@@ -552,7 +631,7 @@ function line2At(
   if (bill.account) return rest
 
   const avail = rest ? wt - segWidth(rest) - 3 : wt
-  const acctSeg = buildAccountSeg(f, lvl, avail, haikitAccount)
+  const acctSeg = buildAccountSeg(f, lvl, avail, haikitAccount, haikitAccountMultiplier)
   if (acctSeg) return rest ? `${acctSeg} | ${rest}` : acctSeg
   return rest
 }
@@ -562,12 +641,13 @@ function buildLine2(
   wt: number,
   bill: RenderBilling,
   haikitAccount?: string,
+  haikitAccountMultiplier?: string,
 ): string {
   for (let lvl = 0; lvl <= 4; lvl++) {
-    const line = line2At(f, lvl, wt, bill, haikitAccount)
+    const line = line2At(f, lvl, wt, bill, haikitAccount, haikitAccountMultiplier)
     if (segWidth(line) <= wt) return line
   }
-  return line2At(f, 4, wt, bill, haikitAccount)
+  return line2At(f, 4, wt, bill, haikitAccount, haikitAccountMultiplier)
 }
 
 function sessionLabel(f: RenderFields): string {
@@ -646,7 +726,7 @@ export function buildLayout(
     if (segWidth(l1l) > wt - 1) l1l = truncTail(l1l, wt - 1)
   }
 
-  const l2 = buildLine2(f, wt, bill, opts.haikitAccount)
+  const l2 = buildLine2(f, wt, bill, opts.haikitAccount, opts.haikitAccountMultiplier)
   return {
     width: probeW,
     container: wt,

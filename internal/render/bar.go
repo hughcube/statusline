@@ -495,7 +495,7 @@ func line2At(f *agent.Fields, st Style, lvl, wt int, bill Billing) string {
 // width budget, truncating the account first so quotas and reset times survive.
 func buildAccountSeg(f *agent.Fields, lvl, avail int) string {
 	acct := Account(f)
-	plan := PlanName(f.PlanTier)
+	plan := AccountPlan(f)
 
 	if acct == "" && plan == "" {
 		return ""

@@ -31,7 +31,7 @@ test("style.json in packages/statusline is byte-identical to internal/render/sty
   assert.equal(tsStyle, goStyle)
 })
 
-function runGoJSON(payload, width, homeDir) {
+function runGoJSON(payload, width, homeDir, extraEnv = {}) {
   const res = spawnSync(goBin, ["bar", "--agent", "opencode", "--format", "json", "--width", String(width)], {
     input: JSON.stringify(payload),
     encoding: "utf8",
@@ -41,8 +41,10 @@ function runGoJSON(payload, width, homeDir) {
       HOME: homeDir,
       USERPROFILE: homeDir,
       HAIKIT_ACCOUNT: "",
+      HAIKIT_ACCOUNT_MULTIPLIER: "",
       STATUSLINE_TESTING: "1",
       AI_CACHE_HOME: tempRoot,
+      ...extraEnv,
     },
   })
   assert.equal(res.status, 0, `go binary failed: ${res.stderr}`)
@@ -198,3 +200,51 @@ for (const tc of PARITY_CASES) {
     }
   })
 }
+
+test("Go <-> TS exact parity: HAIKIT_ACCOUNT_MULTIPLIER appends multiplier only for Ultra", () => {
+  const mult = "5"
+  const ultraPayload = {
+    product: "opencode",
+    workspace: { current_dir: "C:/Users/fixture/work/statusline" },
+    model: { display_name: "Gemini 4 Hydrogen (High)" },
+    version: "1.5.32",
+    email: "6fengchao@gmail.com",
+    plan_tier: "Google AI Ultra",
+    context_window: { context_window_size: 1_000_000, total_input_tokens: 1000, total_output_tokens: 200 },
+  }
+  const ultraFields = {
+    dir: "C:/Users/fixture/work/statusline",
+    model: "Gemini 4 Hydrogen (High)",
+    version: "1.5.32",
+    email: "6fengchao@gmail.com",
+    planTier: "Google AI Ultra",
+    ctxSize: 1_000_000,
+    inTokens: 1000,
+    outTokens: 200,
+  }
+  const goUltra = runGoJSON(ultraPayload, 160, FIXED_HOME, {
+    HAIKIT_ACCOUNT: "6fengchao@gmail.com",
+    HAIKIT_ACCOUNT_MULTIPLIER: mult,
+  })
+  const tsUltra = buildLayout(ultraFields, 160, {}, {}, {
+    homeDir: FIXED_HOME,
+    haikitAccount: "6fengchao@gmail.com",
+    haikitAccountMultiplier: mult,
+  })
+  assert.equal(tsUltra.line2, goUltra.line2)
+  assert.match(tsUltra.line2, /6fengchao@gmail\.com\(Ultra5x\)/)
+
+  const proPayload = { ...ultraPayload, plan_tier: "Google AI Pro" }
+  const proFields = { ...ultraFields, planTier: "Google AI Pro" }
+  const goPro = runGoJSON(proPayload, 160, FIXED_HOME, {
+    HAIKIT_ACCOUNT: "6fengchao@gmail.com",
+    HAIKIT_ACCOUNT_MULTIPLIER: mult,
+  })
+  const tsPro = buildLayout(proFields, 160, {}, {}, {
+    homeDir: FIXED_HOME,
+    haikitAccount: "6fengchao@gmail.com",
+    haikitAccountMultiplier: mult,
+  })
+  assert.equal(tsPro.line2, goPro.line2)
+  assert.match(tsPro.line2, /6fengchao@gmail\.com\(Pro\)/)
+})

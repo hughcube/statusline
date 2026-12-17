@@ -2,8 +2,10 @@ package render
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/hughcube/statusline/internal/agent"
@@ -76,22 +78,99 @@ func OneLine(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// Account returns the account label: HAIKIT_ACCOUNT wins, payload email is the fallback.
-func Account(f *agent.Fields) string {
+func rawAccount(f *agent.Fields) string {
 	a := os.Getenv("HAIKIT_ACCOUNT")
-	if a == "" {
+	if a == "" && f != nil {
 		a = f.Email
 	}
-	a = OneLine(a)
+	return OneLine(a)
+}
+
+// Account returns the account label: HAIKIT_ACCOUNT wins, payload email is the fallback.
+func Account(f *agent.Fields) string {
+	a := rawAccount(f)
 	if a == "" {
 		return ""
 	}
 	return TruncHead(a, 40)
 }
 
+type haikitAccountMeta struct {
+	Email      string  `json:"email"`
+	Multiplier float64 `json:"multiplier"`
+}
+
+// AccountPlan returns the shortened plan label, attaching an Ultra multiplier
+// from HAIKIT_ACCOUNT_MULTIPLIER when the plan is an Ultra tier without an
+// explicit multiplier.
+func AccountPlan(f *agent.Fields) string {
+	plan := ""
+	if f != nil {
+		plan = PlanName(f.PlanTier)
+	}
+	return applyUltraMultiplier(plan, rawAccount(f), os.Getenv("HAIKIT_ACCOUNT_MULTIPLIER"))
+}
+
+func applyUltraMultiplier(plan, acct, rawMult string) string {
+	rawMult = strings.TrimSpace(rawMult)
+	if plan == "" || rawMult == "" {
+		return plan
+	}
+	head, rest, hasDot := strings.Cut(plan, "·")
+	if !strings.Contains(strings.ToLower(head), "ultra") {
+		return plan
+	}
+	if trailingMultiplierIndex(head) > 0 {
+		return plan
+	}
+	multVal, metaEmail, ok := parseAccountMultiplier(rawMult)
+	if !ok {
+		return plan
+	}
+	if metaEmail != "" && !strings.EqualFold(metaEmail, acct) {
+		return plan
+	}
+	tag := formatMultiplierTag(multVal)
+	if tag == "" {
+		return plan
+	}
+	if hasDot {
+		return head + tag + "·" + rest
+	}
+	return head + tag
+}
+
+func parseAccountMultiplier(raw string) (float64, string, bool) {
+	if strings.HasPrefix(raw, "{") {
+		var meta haikitAccountMeta
+		if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+			return 0, "", false
+		}
+		return meta.Multiplier, OneLine(meta.Email), meta.Multiplier > 0 && !math.IsNaN(meta.Multiplier) && !math.IsInf(meta.Multiplier, 0)
+	}
+	trimmed := strings.TrimSuffix(strings.TrimSuffix(raw, "x"), "X")
+	v, err := strconv.ParseFloat(strings.TrimSpace(trimmed), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0, "", false
+	}
+	return v, "", true
+}
+
+func formatMultiplierTag(w float64) string {
+	if math.IsNaN(w) || math.IsInf(w, 0) || w <= 0 {
+		return ""
+	}
+	rounded := math.Round(w)
+	if math.Abs(w-rounded) < 1e-9 {
+		return strconv.FormatInt(int64(rounded), 10) + "x"
+	}
+	val := math.Round(w*10000) / 10000
+	return strconv.FormatFloat(val, 'f', -1, 64) + "x"
+}
+
 // PlanName shortens known plan names; unknown tiers are shown verbatim.
 // A " · Trial" suffix is collapsed to "T" (e.g. "Google AI Pro · Trial" -> "ProT",
-// "Google AI Ultra 5x · Trial" -> "UltraT 5x").
+// "Google AI Ultra 5x · Trial" -> "UltraT5x").
 func PlanName(tier string) string {
 	if base, rest, ok := strings.Cut(tier, "·"); ok {
 		b := shortPlan(strings.TrimSpace(base))
@@ -112,9 +191,39 @@ func PlanName(tier string) string {
 
 func appendTrial(plan string) string {
 	if head, tail, ok := strings.Cut(plan, " "); ok && isMultiplier(tail) {
-		return head + sharedStyle.TrialSuffix + " " + tail
+		return head + sharedStyle.TrialSuffix + tail
+	}
+	if idx := trailingMultiplierIndex(plan); idx > 0 {
+		return plan[:idx] + sharedStyle.TrialSuffix + plan[idx:]
 	}
 	return plan + sharedStyle.TrialSuffix
+}
+
+func trailingMultiplierIndex(s string) int {
+	if len(s) < 3 || (s[len(s)-1] != 'x' && s[len(s)-1] != 'X') {
+		return -1
+	}
+	i := len(s) - 2
+	seenDot := false
+	seenDigit := false
+	for i >= 0 {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			seenDigit = true
+			i--
+			continue
+		}
+		if c == '.' && !seenDot && seenDigit {
+			seenDot = true
+			i--
+			continue
+		}
+		break
+	}
+	if !seenDigit || i < 0 || s[i+1] == '.' {
+		return -1
+	}
+	return i + 1
 }
 
 func isMultiplier(s string) bool {

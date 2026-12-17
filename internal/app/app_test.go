@@ -330,3 +330,30 @@ func TestBarWithCodeBuddyTokenNeverSpawnsFromTestBinary(t *testing.T) {
 		t.Fatalf("billing lock left behind after suppressed test-binary spawn: %v", locks)
 	}
 }
+
+func TestBarAntigravityUltraMultiplierFromEnv(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv("AI_CACHE_HOME", cacheDir)
+	t.Setenv("STATUSLINE_TESTING", "1")
+	t.Setenv("STATUSLINE_BILLING", "off")
+	t.Setenv("HAIKIT_ACCOUNT", "6fengchao@gmail.com")
+	t.Setenv("HAIKIT_ACCOUNT_MULTIPLIER", "5")
+
+	payload := []byte(`{
+		"product": "antigravity",
+		"workspace": {"current_dir": "C:/fixture/project"},
+		"model": {"display_name": "Gemini 4 Hydrogen (High)"},
+		"version": "1.5.32",
+		"plan_tier": "Google AI Ultra",
+		"quota": {
+			"3p-5h": {"remaining_fraction": 1},
+			"3p-weekly": {"remaining_fraction": 0, "reset_in_seconds": 86400}
+		},
+		"terminal_width": 160
+	}`)
+
+	res := BarWithOptions(payload, "antigravity", BarOptions{WidthOverride: 160})
+	if !strings.Contains(res.Output, "6fengchao@gmail.com(Ultra5x)") {
+		t.Fatalf("expected 6fengchao@gmail.com(Ultra5x) in output:\n%s", res.Output)
+	}
+}

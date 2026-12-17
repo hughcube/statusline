@@ -525,6 +525,7 @@ export default Plugin.define({
       // Line 1 uses full width; line 2 reserves space when clickable live controls are shown on the left.
       const line1Layout = buildLayout(fields, width, git, {}, {
         haikitAccount: process.env.HAIKIT_ACCOUNT,
+        haikitAccountMultiplier: process.env.HAIKIT_ACCOUNT_MULTIPLIER,
       })
       const line2Avail = width - leftReserve
       const line2Text =
@@ -533,6 +534,7 @@ export default Plugin.define({
             ? ""
             : buildLayout(fields, line2Avail, git, {}, {
                 haikitAccount: process.env.HAIKIT_ACCOUNT,
+                haikitAccountMultiplier: process.env.HAIKIT_ACCOUNT_MULTIPLIER,
               }).line2
           : line1Layout.line2
 

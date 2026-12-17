@@ -23,6 +23,7 @@ func setupEnv(t *testing.T) {
 	t.Setenv("USERPROFILE", "C:/fixture/home")
 	t.Setenv("HOME", "C:/fixture/home")
 	t.Setenv("HAIKIT_ACCOUNT", "")
+	t.Setenv("HAIKIT_ACCOUNT_MULTIPLIER", "")
 	t.Setenv("STATUSLINE_WIDTH", "")
 	t.Setenv("STATUSLINE_WIDTH_FILE", "")
 	t.Setenv("STATUSLINE_TESTING", "1")
