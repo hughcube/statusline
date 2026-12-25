@@ -81,29 +81,66 @@ func TestLineOneNeverOverflowsTheContainer(t *testing.T) {
 // TestLineTwoNeverOverflowsTheContainer is the same guard for line 2, which is
 // where a CJK account name costs three bytes for every two columns.
 func TestLineTwoNeverOverflowsTheContainer(t *testing.T) {
-	f := &agent.Fields{
-		Dir:      "C:/fixture/project",
-		Model:    "deepseek-v4.1-flash 1.0M think",
-		Version:  "2.138.0",
-		Email:    "someone@example.com",
-		PlanTier: "max",
+	cases := []*agent.Fields{
+		{
+			Dir:      "C:/fixture/project",
+			Model:    "deepseek-v4.1-flash 1.0M think",
+			Version:  "2.138.0",
+			Email:    "someone@example.com",
+			PlanTier: "max",
+		},
+		{
+			Dir:      "C:/fixture/project",
+			Model:    "Gemini 3.8 Flash (High)",
+			Version:  "1.5.25",
+			Email:    "someone@example.com",
+			PlanTier: "Google AI Pro",
+			Quotas: []agent.Quota{
+				{Label: "P", Used5: 23, Used7: 41},
+				{Label: "G", Used5: 55, Used7: 80},
+				{Label: "Argon", Used5: 12, Used7: 34},
+			},
+		},
 	}
 	bill := Billing{Account: "小懂同学的小号", Text: "3,359", Expiring: "59"}
-	for _, client := range []string{"codebuddy", "antigravity", "claude", "generic"} {
-		for width := 20; width <= 220; width++ {
-			st := StyleFor(client, width)
-			wt := st.Container
-			if wt < 20 {
-				wt = 20
-			}
-			lines := splitLines(BuildWith(f, client, width, Git{}, bill))
-			if len(lines) < 2 {
-				t.Fatalf("%s w=%d: render has %d lines, want 2: %q", client, width, len(lines), lines)
-			}
-			if got := visualSegWidth(lines[1]); got > wt {
-				t.Fatalf("%s w=%d: line 2 is %d columns, container is %d: %q", client, width, got, wt, lines[1])
+	for _, f := range cases {
+		for _, client := range []string{"codebuddy", "antigravity", "claude", "generic"} {
+			for width := 20; width <= 220; width++ {
+				st := StyleFor(client, width)
+				wt := st.Container
+				if wt < 20 {
+					wt = 20
+				}
+				lines := splitLines(BuildWith(f, client, width, Git{}, bill))
+				if len(lines) < 2 {
+					t.Fatalf("%s w=%d: render has %d lines, want 2: %q", client, width, len(lines), lines)
+				}
+				if got := visualSegWidth(lines[1]); got > wt {
+					t.Fatalf("%s w=%d: line 2 is %d columns, container is %d: %q", client, width, got, wt, lines[1])
+				}
 			}
 		}
+	}
+}
+
+func TestNormalizePreservesNoThinkModelForCodeBuddy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	got := Normalize(&agent.Fields{Model: "DeepSeek-V3 (no-think)"}, "codebuddy")
+	if got.Think != "no-think" {
+		t.Fatalf("Normalize inverted explicit (no-think) model to %q", got.Think)
+	}
+	if seg := ModelSeg(got); !strings.Contains(seg, "no-think") || strings.Contains(seg, " think") {
+		t.Fatalf("ModelSeg = %q, want no-think", seg)
+	}
+}
+
+func TestDisplayPathRequiresSeparatorBoundary(t *testing.T) {
+	if got := DisplayPath("/Users/alice-work/proj", "/Users/alice"); got != "/Users/alice-work/proj" {
+		t.Fatalf("DisplayPath corrupted sibling home prefix: %q", got)
+	}
+	if got := DisplayPath("/Users/alice/proj", "/Users/alice"); got != "~/proj" {
+		t.Fatalf("DisplayPath = %q, want ~/proj", got)
 	}
 }
 

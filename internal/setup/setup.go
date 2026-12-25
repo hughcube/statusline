@@ -160,6 +160,17 @@ func applyOne(agent string, opts Options) (Result, error) {
 			return res, fmt.Errorf("read %s: %w", path, err)
 		}
 		existed = false
+		// Preserve dangling symlinks (e.g. dotfiles-managed configs whose target
+		// does not exist yet) instead of replacing the symlink with a regular file.
+		if lfi, lerr := os.Lstat(path); lerr == nil && lfi.Mode()&os.ModeSymlink != 0 {
+			if linkTarget, rerr := os.Readlink(path); rerr == nil && linkTarget != "" {
+				if filepath.IsAbs(linkTarget) {
+					writeTarget = linkTarget
+				} else {
+					writeTarget = filepath.Join(filepath.Dir(path), linkTarget)
+				}
+			}
+		}
 		if opts.Uninstall {
 			res.Action = "unchanged"
 			return res, nil
@@ -225,12 +236,24 @@ func applyOne(agent string, opts Options) (Result, error) {
 
 	if existed {
 		bak := path + ".bak"
-		if err := writeAtomic(bak, raw, perm&0o600); err != nil {
-			return res, fmt.Errorf("backup %s: %w", bak, err)
+		// Preserve the first original backup (e.g. containing user JSONC comments)
+		// if a backup already exists from an earlier init run.
+		if _, serr := os.Stat(bak); os.IsNotExist(serr) {
+			bakPerm := perm & 0o600
+			if bakPerm == 0 {
+				bakPerm = 0o600
+			}
+			// Keep owner write bit on backup so future cleanup/updates never fail
+			// with Access Denied on Windows read-only files.
+			bakPerm |= 0o200
+			if err := writeAtomic(bak, raw, bakPerm); err != nil {
+				return res, fmt.Errorf("backup %s: %w", bak, err)
+			}
+			res.BackupPath = bak
 		}
-		res.BackupPath = bak
 	}
-	if err := writeAtomic(writeTarget, formatted, perm); err != nil {
+	writePerm := perm | 0o200
+	if err := writeAtomic(writeTarget, formatted, writePerm); err != nil {
 		return res, fmt.Errorf("write %s: %w", path, err)
 	}
 	return res, nil
@@ -294,7 +317,7 @@ func configureAgent(agent string, doc map[string]any, opts Options) bool {
 func removeAgent(agent string, doc map[string]any, opts Options) bool {
 	switch agent {
 	case "codebuddy", "claude":
-		if _, ok := doc["statusLine"]; ok {
+		if entry, ok := doc["statusLine"]; ok && isOurHookEntry(entry, "bar", opts.BinCommand) {
 			delete(doc, "statusLine")
 			return true
 		}
@@ -302,40 +325,119 @@ func removeAgent(agent string, doc map[string]any, opts Options) bool {
 
 	case "antigravity":
 		changed := false
-		if _, ok := doc["statusLine"]; ok {
+		if entry, ok := doc["statusLine"]; ok && isOurHookEntry(entry, "bar", opts.BinCommand) {
 			delete(doc, "statusLine")
 			changed = true
 		}
-		if _, ok := doc["title"]; ok {
+		if entry, ok := doc["title"]; ok && isOurHookEntry(entry, "title", opts.BinCommand) {
 			delete(doc, "title")
 			changed = true
 		}
 		return changed
 
 	case "opencode":
-		changed := false
+		removedPlugin := false
 		if plugins, ok := doc["plugins"].([]any); ok {
 			next := make([]any, 0, len(plugins))
 			for _, item := range plugins {
 				if isOurOpenCodePlugin(item, opts.PackageSpec) {
-					changed = true
+					removedPlugin = true
 					continue
 				}
 				next = append(next, item)
 			}
-			doc["plugins"] = next
+			if removedPlugin {
+				doc["plugins"] = next
+			}
+		}
+		if !removedPlugin {
+			return false
 		}
 		if !opts.KeepSidebar {
 			if ses, ok := doc["session"].(map[string]any); ok {
 				if sb, _ := ses["sidebar"].(string); sb == "hide" {
 					ses["sidebar"] = "auto"
-					changed = true
 				}
 			}
 		}
-		return changed
+		return true
 	}
 	return false
+}
+
+// isOurHookEntry reports whether a statusLine/title object belongs to statusline,
+// preventing --uninstall from deleting a user's unrelated custom hook script.
+// Uses quote-aware argument splitting so spaced Windows paths containing "bar"
+// or "title" are never misclassified, and matches either a "statusline" binary
+// basename or the configured opts.BinCommand.
+func isOurHookEntry(entry any, subcmd, binCmd string) bool {
+	m, ok := entry.(map[string]any)
+	if !ok {
+		return false
+	}
+	cmd, _ := m["command"].(string)
+	args := splitCommandArgs(cmd)
+	if len(args) < 2 || !strings.EqualFold(args[1], subcmd) {
+		return false
+	}
+	exeNorm := normHookExe(args[0])
+	base := strings.TrimSuffix(strings.ToLower(filepath.Base(strings.ReplaceAll(exeNorm, "\\", "/"))), ".exe")
+	if base == "statusline" {
+		return true
+	}
+	if bin := strings.TrimSpace(binCmd); bin != "" {
+		want := normHookExe(bin)
+		if strings.EqualFold(exeNorm, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func normHookExe(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		s = s[1 : len(s)-1]
+	}
+	return strings.ReplaceAll(s, "\\", "/")
+}
+
+// splitCommandArgs splits a shell command line into tokens while keeping
+// single- and double-quoted segments intact.
+func splitCommandArgs(s string) []string {
+	var args []string
+	var cur strings.Builder
+	inQuote := byte(0)
+	inTok := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inQuote != 0 {
+			if c == inQuote {
+				inQuote = 0
+			} else {
+				cur.WriteByte(c)
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			inQuote = c
+			inTok = true
+		case ' ', '\t', '\r', '\n':
+			if inTok {
+				args = append(args, cur.String())
+				cur.Reset()
+				inTok = false
+			}
+		default:
+			cur.WriteByte(c)
+			inTok = true
+		}
+	}
+	if inTok {
+		args = append(args, cur.String())
+	}
+	return args
 }
 
 func barCommand(bin, agent string, mcp, observe bool) string {

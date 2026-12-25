@@ -14,6 +14,8 @@ import (
 const (
 	obsAgentDir     = "antigravity"
 	fracDeltaThresh = 0.005
+	emailMaxLen     = 128
+	maxResetSeconds = 366 * 24 * 60 * 60
 )
 
 // AntigravityObs is the schema written to
@@ -72,10 +74,16 @@ func ObservationPath(cacheDir, email string) string {
 }
 
 func isSafeEmail(email string) bool {
-	if email == "" || !strings.Contains(email, "@") {
+	if email == "" || len(email) > emailMaxLen || !strings.Contains(email, "@") {
+		return false
+	}
+	if strings.HasSuffix(email, ".") || strings.HasSuffix(email, " ") {
 		return false
 	}
 	if strings.ContainsAny(email, `/\:*?"<>|`) || strings.Contains(email, "..") {
+		return false
+	}
+	if isDeviceName(email) {
 		return false
 	}
 	for _, r := range email {
@@ -98,7 +106,7 @@ func normalizeQuota(raw map[string]any, now time.Time) map[string]map[string]any
 			bucket[bk] = bv
 		}
 		if rt, _ := bucket["reset_time"].(string); strings.TrimSpace(rt) == "" {
-			if sec, ok := bucket["reset_in_seconds"].(float64); ok && sec > 0 {
+			if sec, ok := bucket["reset_in_seconds"].(float64); ok && sec > 0 && sec <= maxResetSeconds {
 				bucket["reset_time"] = now.UTC().Add(time.Duration(sec) * time.Second).Format(time.RFC3339)
 			}
 		}
@@ -135,7 +143,7 @@ func shouldSkipWrite(path string, next *AntigravityObs, now time.Time) bool {
 	if age >= minWriteInterval {
 		return false
 	}
-	if prev.PlanTier != next.PlanTier {
+	if prev.PlanTier != next.PlanTier || prev.Version != next.Version || !sameModel(prev.Model, next.Model) {
 		return false
 	}
 	return !quotaChangedSignificantly(prev.Quota, next.Quota)

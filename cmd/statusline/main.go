@@ -318,8 +318,8 @@ func runBar(args []string) int {
 	// any value is this frame's decision, which is what makes --observe=off work.
 	spec := string(observeSpec)
 	res := app.BarWithOptions(raw, *name, app.BarOptions{
-		WidthOverride: *width,
-		MCPEnabled:    *mcp,
+		ForceWidth: *width,
+		MCPEnabled: *mcp,
 		// main already started the clock, so the frame must not restart it.
 		ContinueBudget: true,
 		Observe:        spec,

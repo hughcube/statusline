@@ -424,3 +424,43 @@ enabled = false
 		t.Fatalf("codex enabled=%d total=%d, want 2/3 (node_repl + openaiDeveloperDocs on; chrome-devtools off; statusline excluded)", enabled, total)
 	}
 }
+
+func TestCountClaudeLocalOverridesProjectAndSettingsJSON(t *testing.T) {
+	home := homeDirFixture(t)
+	dir := filepath.Join(home, "repo")
+	// Same server "shared" defined in both project .mcp.json and local projects[dir].mcpServers:
+	// local must win over project so "shared" is enabled without needing enabledMcpjsonServers.
+	// Project-only "projOnly" is approved via .claude/settings.local.json.
+	write(t, filepath.Join(home, ".claude.json"), `{
+		"projects": {
+			`+mustJSON(dir)+`: {
+				"mcpServers": {
+					"shared": {"command": "x"}
+				}
+			}
+		}
+	}`)
+	write(t, filepath.Join(dir, ".mcp.json"), `{
+		"mcpServers": {
+			"shared": {"command": "y"},
+			"projOnly": {"command": "z"},
+			"projDisabled": {"command": "w", "disabled": true}
+		}
+	}`)
+	write(t, filepath.Join(dir, ".claude", "settings.json"), `{
+		"disabledMcpjsonServers": ["projOnly"]
+	}`)
+	write(t, filepath.Join(dir, ".claude", "settings.local.json"), `{
+		"enabledMcpjsonServers": ["projOnly", "projDisabled"]
+	}`)
+	resetMemo()
+	enabled, total := Count("claude", dir)
+	if enabled != 2 || total != 3 {
+		t.Fatalf("claude enabled=%d total=%d, want 2/3 (shared=local on, projOnly approved, projDisabled disabled)", enabled, total)
+	}
+}
+
+func mustJSON(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

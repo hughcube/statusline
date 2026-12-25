@@ -31,8 +31,10 @@ const (
 
 // Resolve returns the column count for this frame and its origin.
 //
-// envWidth takes precedence over STATUSLINE_WIDTH (it is the --width override);
-// both rank below the live file and the payload report.
+// envWidth takes precedence over STATUSLINE_WIDTH; both rank below the live
+// file and the payload report so automatic width signals match the legacy
+// shell contract. Explicit CLI --width overrides are handled before calling
+// Resolve (see app.BarOptions.ForceWidth).
 func Resolve(jsonWidth int64, envWidth string) (int, Source) {
 	if v, ok := fromFile(os.Getenv("STATUSLINE_WIDTH_FILE")); ok {
 		return v, SourceFile
@@ -47,7 +49,7 @@ func Resolve(jsonWidth int64, envWidth string) (int, Source) {
 	if v, ok := fromEnv(envWidth); ok {
 		return v, SourceEnv
 	}
-	// An unusable explicit override (e.g. a bad --width) falls back to the
+	// An unusable explicit override (e.g. a bad value) falls back to the
 	// launcher snapshot instead of jumping straight to the constant.
 	if explicit != "" {
 		if v, ok := fromEnv(os.Getenv("STATUSLINE_WIDTH")); ok {

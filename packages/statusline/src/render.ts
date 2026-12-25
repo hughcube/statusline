@@ -99,13 +99,15 @@ export function segWidth(s: string): number {
 
 function runeWidth(ch: string): number {
   const cp = ch.codePointAt(0) ?? 0
-  if ((cp >= 0x20 && cp <= 0x7e) || ch === "…") return 1
+  if ((cp >= 0x20 && cp <= 0x7e) || GLYPHS.has(ch)) return 1
   return 2
 }
 
 export function truncHead(s: string, max: number): string {
+  if (max <= 0) return ""
   if (segWidth(s) <= max) return s
-  const budget = Math.max(1, max - 1)
+  if (max === 1) return "…"
+  const budget = max - 1
   let acc = 0
   let out = ""
   for (const ch of s) {
@@ -118,8 +120,10 @@ export function truncHead(s: string, max: number): string {
 }
 
 export function truncTail(s: string, max: number): string {
+  if (max <= 0) return ""
   if (segWidth(s) <= max) return s
-  const budget = Math.max(1, max - 1)
+  if (max === 1) return "…"
+  const budget = max - 1
   const runes = [...s]
   let acc = 0
   let cut = runes.length
@@ -142,13 +146,15 @@ export function displayPath(dir: string, home: string): string {
   const d = normalizePath(dir)
   const h = normalizePath(home)
   if (!d || !h) return d
-  if (d.startsWith(h)) return "~" + d.slice(h.length)
+  const hasBoundary = (a: string, b: string) => a.length === b.length || b.endsWith("/") || a[b.length] === "/"
+  if (d.startsWith(h) && hasBoundary(d, h)) return "~" + d.slice(h.length)
   if (
     d.length > 2 &&
     h.length > 2 &&
     d.slice(0, 2).toLowerCase() === h.slice(0, 2).toLowerCase() &&
     d.length >= h.length &&
-    d.slice(2, h.length) === h.slice(2)
+    d.slice(2, h.length) === h.slice(2) &&
+    hasBoundary(d, h)
   ) {
     return "~" + d.slice(h.length)
   }
@@ -168,7 +174,8 @@ export function oneLine(s: string): string {
   let space = true
   for (const ch of s) {
     const cp = ch.codePointAt(0) ?? 0
-    const mapped = cp < 0x20 || cp === 0x7f ? " " : ch
+    const isCtrl = cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp === 0x2028 || cp === 0x2029
+    const mapped = isCtrl ? " " : ch
     if (mapped === " ") {
       if (space) continue
       space = true
@@ -462,10 +469,12 @@ function lineSeg(g: RenderGit): string {
 }
 
 function gitSegment(g: RenderGit, worktree: string): string {
+  const branch = oneLine(g.branch ?? "")
+  const wt = oneLine(worktree)
   let seg = ""
   const ls = lineSeg(g)
-  if (g.branch) {
-    seg = " " + g.branch
+  if (branch) {
+    seg = " " + branch
     const items: string[] = []
     if ((g.dirty ?? 0) > 0) items.push(`*${g.dirty}`)
     const ahead = g.ahead ?? 0
@@ -478,7 +487,7 @@ function gitSegment(g: RenderGit, worktree: string): string {
   } else if (ls) {
     seg = " " + ls
   }
-  if (worktree) seg += ` wt:${worktree}`
+  if (wt) seg += ` wt:${wt}`
   return seg
 }
 
@@ -487,12 +496,16 @@ function pad2(n: number): string {
 }
 
 function formatLocalHHMM(ms: number): string {
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return ""
   const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return ""
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
 function formatLocalDDHHMM(ms: number): string {
+  if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return ""
   const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return ""
   return `${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
@@ -505,13 +518,15 @@ function quotaSeg(quotas: Quota[] | undefined, lvl: number): string {
     if (q.used5 >= 0) {
       p5 = `${q.used5}%`
       if (lvl <= 2 && q.reset5Ms && q.reset5Ms > 0) {
-        p5 += `(${formatLocalHHMM(q.reset5Ms)})`
+        const ts = formatLocalHHMM(q.reset5Ms)
+        if (ts) p5 += `(${ts})`
       }
     }
     if (q.used7 >= 0 && lvl <= 3) {
       p7 = `${q.used7}%`
       if (lvl <= 2 && q.reset7Ms && q.reset7Ms > 0) {
-        p7 += `(${formatLocalDDHHMM(q.reset7Ms)})`
+        const ts = formatLocalDDHHMM(q.reset7Ms)
+        if (ts) p7 += `(${ts})`
       }
     }
     let seg = p5
@@ -647,7 +662,8 @@ function line2At(
     model = truncHead(model, limit)
   }
   if (model) parts.push(model)
-  if (lvl <= 2 && f.version) parts.push(`v${f.version}`)
+  const ver = oneLine(f.version ?? "")
+  if (lvl <= 2 && ver) parts.push(`v${ver}`)
 
   const rest = parts.join(" | ")
   if (bill.account) return rest
@@ -669,7 +685,8 @@ function buildLine2(
     const line = line2At(f, lvl, wt, bill, haikitAccount, haikitAccountMultiplier)
     if (segWidth(line) <= wt) return line
   }
-  return line2At(f, 4, wt, bill, haikitAccount, haikitAccountMultiplier)
+  const line = line2At(f, 4, wt, bill, haikitAccount, haikitAccountMultiplier)
+  return segWidth(line) > wt ? truncHead(line, wt) : line
 }
 
 function sessionLabel(f: RenderFields): string {

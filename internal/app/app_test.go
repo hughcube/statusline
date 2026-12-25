@@ -357,3 +357,19 @@ func TestBarAntigravityUltraMultiplierFromEnv(t *testing.T) {
 		t.Fatalf("expected 6fengchao@gmail.com(Ultra5x) in output:\n%s", res.Output)
 	}
 }
+
+func TestBarForceWidthOverridesLiveAndJSON(t *testing.T) {
+	t.Setenv("STATUSLINE_TESTING", "1")
+	t.Setenv("AI_CACHE_HOME", t.TempDir())
+	live := filepath.Join(t.TempDir(), "width.live")
+	if err := os.WriteFile(live, []byte("200\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STATUSLINE_WIDTH_FILE", live)
+
+	payload := []byte(`{"product":"antigravity","model":{"display_name":"M"},"version":"1","terminal_width":120}`)
+	res := BarWithOptions(payload, "antigravity", BarOptions{ForceWidth: 157})
+	if res.ProbeW != 157 {
+		t.Fatalf("ForceWidth must beat live file and jsonWidth, got %d (%s)", res.ProbeW, res.WidthFrom)
+	}
+}

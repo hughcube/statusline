@@ -49,9 +49,12 @@ func ByteWidth(s string) int {
 	return ascii + 3*(total-ascii)
 }
 
-// runeWidth is the per-rune width used while truncating.
+// runeWidth is the per-rune width used while truncating, matching SegWidth.
 func runeWidth(r rune) int {
-	if (r >= 0x20 && r <= 0x7e) || r == '…' {
+	if r >= 0x20 && r <= 0x7e {
+		return 1
+	}
+	if _, ok := Glyphs[r]; ok {
 		return 1
 	}
 	return 2
@@ -59,13 +62,16 @@ func runeWidth(r rune) int {
 
 // TruncHead keeps the head and appends an ellipsis when too wide.
 func TruncHead(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
 	if SegWidth(s) <= max {
 		return s
 	}
-	budget := max - 1
-	if budget < 1 {
-		budget = 1
+	if max == 1 {
+		return "…"
 	}
+	budget := max - 1
 	acc := 0
 	var b strings.Builder
 	for _, r := range s {
@@ -82,13 +88,16 @@ func TruncHead(s string, max int) string {
 
 // TruncTail keeps the tail and prefixes an ellipsis when too wide.
 func TruncTail(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
 	if SegWidth(s) <= max {
 		return s
 	}
-	budget := max - 1
-	if budget < 1 {
-		budget = 1
+	if max == 1 {
+		return "…"
 	}
+	budget := max - 1
 	runes := []rune(s)
 	acc := 0
 	cut := len(runes)
@@ -105,27 +114,26 @@ func TruncTail(s string, max int) string {
 
 // TruncHeadDual is bounded by both columns and bytes, whichever is tighter.
 func TruncHeadDual(s string, dmax, bmax int) string {
+	if dmax <= 0 || bmax <= 0 {
+		return ""
+	}
 	if SegWidth(s) <= dmax && ByteWidth(s) <= bmax {
 		return s
 	}
+	if bmax < 3 {
+		return ""
+	}
+	if dmax == 1 || bmax == 3 {
+		return "…"
+	}
 	db, bb := dmax-1, bmax-3
-	if db < 1 {
-		db = 1
-	}
-	if bb < 1 {
-		bb = 1
-	}
 	acc, bacc := 0, 0
 	var b strings.Builder
 	for _, r := range s {
-		var w, n int
-		switch {
-		case r >= 0x20 && r <= 0x7e:
-			w, n = 1, 1
-		case r == '…':
-			w, n = 1, 3
-		default:
-			w, n = 2, 3
+		w := runeWidth(r)
+		n := 3
+		if r >= 0x20 && r <= 0x7e {
+			n = 1
 		}
 		if acc+w > db || bacc+n > bb {
 			break
@@ -140,28 +148,28 @@ func TruncHeadDual(s string, dmax, bmax int) string {
 
 // TruncTailDual mirrors TruncHeadDual but keeps the tail.
 func TruncTailDual(s string, dmax, bmax int) string {
+	if dmax <= 0 || bmax <= 0 {
+		return ""
+	}
 	if SegWidth(s) <= dmax && ByteWidth(s) <= bmax {
 		return s
 	}
+	if bmax < 3 {
+		return ""
+	}
+	if dmax == 1 || bmax == 3 {
+		return "…"
+	}
 	db, bb := dmax-1, bmax-3
-	if db < 1 {
-		db = 1
-	}
-	if bb < 1 {
-		bb = 1
-	}
 	runes := []rune(s)
 	acc, bacc := 0, 0
 	cut := len(runes)
 	for i := len(runes) - 1; i >= 0; i-- {
-		var w, n int
-		switch r := runes[i]; {
-		case r >= 0x20 && r <= 0x7e:
-			w, n = 1, 1
-		case r == '…':
-			w, n = 1, 3
-		default:
-			w, n = 2, 3
+		r := runes[i]
+		w := runeWidth(r)
+		n := 3
+		if r >= 0x20 && r <= 0x7e {
+			n = 1
 		}
 		if acc+w > db || bacc+n > bb {
 			break

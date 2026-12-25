@@ -67,9 +67,6 @@ const (
 	// errorRetry is the backoff after a failed refresh; it prevents a network
 	// outage from spawning a worker on every rendered frame.
 	errorRetry = 60 * time.Second
-	// hardMaxAge is the minimum lifetime of a displayed balance. It grows with
-	// a large TTL so "?" and "hidden" stay meaningful.
-	hardMaxAge = 2 * time.Hour
 	// lockTTL lets a new frame steal the refresh slot from a crashed worker.
 	lockTTL = 10 * time.Second
 
@@ -177,14 +174,6 @@ func effectiveTTLFor(provider string) time.Duration {
 
 // staleAfter is when the value gets a "?" marker.
 func staleAfter(ttl time.Duration) time.Duration { return 2 * ttl }
-
-// maxAge is when the value is hidden entirely.
-func maxAge(ttl time.Duration) time.Duration {
-	if d := 3 * ttl; d > hardMaxAge {
-		return d
-	}
-	return hardMaxAge
-}
 
 // SourcesFor collects credentials the resolved agent can offer.
 func SourcesFor(agentName string) []agent.BillingSource {
@@ -321,11 +310,17 @@ func shouldRefresh(e entry, now time.Time, ttl time.Duration) bool {
 	if e.lastAttempt.IsZero() {
 		return true
 	}
+	elapsed := now.Sub(e.lastAttempt)
+	if elapsed < 0 {
+		// Clock moved backwards (NTP / resume): do not freeze refreshes waiting
+		// for wall clock to catch up to a future lastAttempt.
+		return true
+	}
 	wait := ttl
 	if e.status == statusErr {
 		wait = errorRetry
 	}
-	return now.Sub(e.lastAttempt) >= wait
+	return elapsed >= wait
 }
 
 // stateFrom turns a cache entry into renderable state.
@@ -386,7 +381,7 @@ func formatAmount(currency, total string, available bool) string {
 	if total == "" {
 		return ""
 	}
-	if _, err := strconv.ParseFloat(total, 64); err != nil {
+	if f, err := strconv.ParseFloat(total, 64); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 		return ""
 	}
 	switch strings.ToUpper(strings.TrimSpace(currency)) {
@@ -480,7 +475,9 @@ func writeEntry(path string, e entry) {
 	}
 	tmp := fmt.Sprintf("%s.%d.%d.tmp", path, os.Getpid(), time.Now().UnixNano())
 	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, path)
+		if os.Rename(tmp, path) != nil {
+			_ = os.Remove(tmp)
+		}
 	}
 }
 
@@ -832,7 +829,7 @@ func parseCredits(raw json.RawMessage, now time.Time) (credits, bool) {
 	// A pool this size cannot be real, and drawing it would overflow the counter
 	// (the bar once rendered 1e307 as "0"). Treat it as an unreadable payload
 	// instead of publishing a number nobody can reconcile.
-	if out.Total < 0 || out.Total > maxCredits {
+	if math.IsNaN(out.Total) || math.IsInf(out.Total, 0) || out.Total < 0 || out.Total > maxCredits {
 		return credits{}, false
 	}
 
@@ -916,9 +913,12 @@ func toFloat(raw json.RawMessage) float64 {
 	}
 	switch n := v.(type) {
 	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0
+		}
 		return n
 	case string:
-		if f, err := strconv.ParseFloat(n, 64); err == nil {
+		if f, err := strconv.ParseFloat(strings.TrimSpace(n), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 			return f
 		}
 	}

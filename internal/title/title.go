@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hughcube/statusline/internal/agent"
+	"github.com/hughcube/statusline/internal/pathx"
 	"github.com/hughcube/statusline/internal/render"
 )
 
@@ -31,8 +32,18 @@ const negativeTTL = 5 * time.Second
 func CacheDir() string {
 	root := os.Getenv("AI_CACHE_HOME")
 	if root == "" {
-		home := render.HomeDir()
-		root = filepath.Join(home, ".cache")
+		home := os.Getenv("HOME")
+		if home == "" {
+			home = os.Getenv("USERPROFILE")
+		}
+		root = filepath.Join(pathx.Native(home), ".cache")
+	} else {
+		root = pathx.Native(root)
+	}
+	if !filepath.IsAbs(root) {
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
 	}
 	return filepath.Join(root, "statusline", "title")
 }
@@ -163,32 +174,83 @@ func glyph(state string, isError bool) string {
 	case "waiting_for_input", "waiting_user", "idle", "ready", "done", "":
 		return "❇️"
 	}
-	return "[" + state + "]"
+	return "[" + clean(state) + "]"
 }
 
 func millis() int64 {
 	return time.Now().UnixNano() / int64(time.Millisecond)
 }
 
-// clean applies the same text sanitising the status bar uses.
+// clean sanitises text for terminal window titles: strips control characters
+// (including ESC/BEL/C1 that could break out of OSC title sequences), collapses
+// whitespace, and bounds length by runes so multi-byte UTF-8 is never split.
 func clean(s string) string {
-	if len(s) > 200 {
-		s = s[:200]
+	s = strings.NewReplacer("\\r", " ", "\\n", " ", "\\t", " ", "\"", "").Replace(s)
+	var b strings.Builder
+	b.Grow(min(len(s), 256))
+	runes := 0
+	space := true
+	for _, r := range s {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == '\u2028' || r == '\u2029' {
+			r = ' '
+		}
+		if r == ' ' {
+			if space {
+				continue
+			}
+			space = true
+		} else {
+			space = false
+		}
+		b.WriteRune(r)
+		runes++
+		if runes >= 200 {
+			break
+		}
 	}
-	s = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ", "\\r", " ", "\\n", " ", "\\t", " ", "\"", "").Replace(s)
-	return strings.Join(strings.Fields(s), " ")
+	return strings.TrimSpace(b.String())
+}
+
+func isSafeSessionID(sid string) bool {
+	if sid == "" || len(sid) > 128 || sid == "." || sid == ".." || strings.Contains(sid, "..") {
+		return false
+	}
+	if strings.ContainsAny(sid, `/\:*?"<>|`) {
+		return false
+	}
+	for i := 0; i < len(sid); i++ {
+		c := sid[i]
+		if c < 0x20 || c >= 0x7f {
+			return false
+		}
+	}
+	base := sid
+	if idx := strings.IndexByte(base, '.'); idx >= 0 {
+		base = base[:idx]
+	}
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return false
+	}
+	if len(base) == 4 {
+		prefix := strings.ToUpper(base[:3])
+		if (prefix == "COM" || prefix == "LPT") && base[3] >= '1' && base[3] <= '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // FromCache returns the title resolved in a previous invocation.
 func FromCache(sessionID string) string {
-	if len(sessionID) < 8 {
+	if len(sessionID) < 8 || !isSafeSessionID(sessionID) {
 		return ""
 	}
 	b, err := os.ReadFile(filepath.Join(CacheDir(), "title_"+sessionID[:8]))
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	return clean(string(b))
 }
 
 // ResolveTranscriptPath locates the transcript.jsonl file for f.
@@ -212,7 +274,7 @@ func ResolveTranscriptPath(f *agent.Fields) string {
 		}
 		return ""
 	}
-	if f.SessionID != "" {
+	if f.SessionID != "" && isSafeSessionID(f.SessionID) {
 		base := os.Getenv("AI_APP_DATA_DIR")
 		if base == "" {
 			base = filepath.Join(render.HomeDir(), ".gemini", "antigravity-cli")
@@ -290,7 +352,7 @@ func TailState(transcriptPath string) string {
 // fromTranscript scans the transcript for the first user request and records a
 // negative cache entry when nothing is found.
 func fromTranscript(f *agent.Fields) string {
-	if len(f.SessionID) < 8 {
+	if len(f.SessionID) < 8 || !isSafeSessionID(f.SessionID) {
 		return ""
 	}
 	short := f.SessionID[:8]
@@ -309,7 +371,9 @@ func fromTranscript(f *agent.Fields) string {
 		_ = os.MkdirAll(dir, 0o755)
 		tmpNeg := fmt.Sprintf("%s.%d.%d.tmp", negPath, os.Getpid(), time.Now().UnixNano())
 		if os.WriteFile(tmpNeg, []byte(fmt.Sprint(time.Now().Unix())), 0o644) == nil {
-			_ = os.Rename(tmpNeg, negPath)
+			if os.Rename(tmpNeg, negPath) != nil {
+				_ = os.Remove(tmpNeg)
+			}
 		}
 	}
 
@@ -328,7 +392,9 @@ func fromTranscript(f *agent.Fields) string {
 	target := filepath.Join(dir, "title_"+short)
 	tmp := fmt.Sprintf("%s.%d.%d.tmp", target, os.Getpid(), time.Now().UnixNano())
 	if os.WriteFile(tmp, []byte(title+"\n"), 0o644) == nil {
-		_ = os.Rename(tmp, target)
+		if os.Rename(tmp, target) != nil {
+			_ = os.Remove(tmp)
+		}
 	}
 	_ = os.Remove(negPath)
 	return title
@@ -337,8 +403,8 @@ func fromTranscript(f *agent.Fields) string {
 // scanTranscript looks at the first 10 lines for a USER_INPUT entry carrying a
 // <USER_REQUEST> block.
 //
-// The file is streamed: real transcripts grow to tens of megabytes and this
-// runs on every render, so loading it whole would dominate the frame cost.
+// The file is streamed with a hard per-line cap so a huge single line cannot
+// allocate unbounded memory before truncation.
 func scanTranscript(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -351,10 +417,7 @@ func scanTranscript(path string) string {
 	reader := bufio.NewReaderSize(f, 32<<10)
 
 	for n := 0; n < maxLines; n++ {
-		line, readErr := reader.ReadString('\n')
-		if len(line) > maxLineBytes {
-			line = line[:maxLineBytes]
-		}
+		line, readErr := readLineBounded(reader, maxLineBytes)
 		if title := matchRequestLine(line); title != "" {
 			return title
 		}
@@ -363,6 +426,23 @@ func scanTranscript(path string) string {
 		}
 	}
 	return ""
+}
+
+func readLineBounded(r *bufio.Reader, limit int) (string, error) {
+	var b strings.Builder
+	for {
+		frag, err := r.ReadSlice('\n')
+		if len(frag) > 0 && b.Len() < limit {
+			take := frag
+			if rem := limit - b.Len(); len(take) > rem {
+				take = take[:rem]
+			}
+			b.Write(take)
+		}
+		if err != bufio.ErrBufferFull {
+			return b.String(), err
+		}
+	}
 }
 
 // matchRequestLine extracts the user request body from one transcript line.
@@ -383,16 +463,62 @@ func matchRequestLine(line string) string {
 	}
 	for _, key := range []string{"\"content\":\"", "\"text\":\""} {
 		if idx := strings.Index(line, key); idx >= 0 {
-			start := idx + len(key)
-			rest := line[start:]
-			if end := strings.Index(rest, "\""); end >= 0 {
-				rest = rest[:end]
-			}
-			text := clean(rest)
+			val := scanJSONStringBody(line[idx+len(key):])
+			text := clean(val)
 			if text != "" {
 				return render.TruncHead(text, MaxTitleCols)
 			}
 		}
 	}
 	return ""
+}
+
+// scanJSONStringBody reads up to the unescaped closing quote of a JSON string
+// literal and decodes it via encoding/json so \uXXXX (including surrogate pairs),
+// \b/\f/\n/\r/\t and \" escapes all decode accurately.
+func scanJSONStringBody(rest string) string {
+	esc := false
+	end := len(rest)
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if esc {
+			esc = false
+			continue
+		}
+		if c == '\\' {
+			esc = true
+			continue
+		}
+		if c == '"' {
+			end = i
+			break
+		}
+	}
+	raw := `"` + rest[:end] + `"`
+	var decoded string
+	if json.Unmarshal([]byte(raw), &decoded) == nil {
+		return decoded
+	}
+	// Fallback for truncated lines that end mid-escape.
+	var b strings.Builder
+	esc = false
+	for i := 0; i < end; i++ {
+		c := rest[i]
+		if esc {
+			esc = false
+			switch c {
+			case 'n', 'r', 't', 'b', 'f':
+				b.WriteByte(' ')
+			default:
+				b.WriteByte(c)
+			}
+			continue
+		}
+		if c == '\\' {
+			esc = true
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }

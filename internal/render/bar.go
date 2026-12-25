@@ -101,6 +101,9 @@ func BuildLayout(f *agent.Fields, client string, probeW int, git Git, bill Billi
 	if wt < 20 {
 		wt = 20
 	}
+	if st.ByteLimit > 0 && st.ByteLimit < wt {
+		st.ByteLimit = wt
+	}
 
 	disp := OneLine(DisplayPath(f.Dir, HomeDir()))
 	gitSeg := gitSegment(git, f.Worktree)
@@ -149,7 +152,11 @@ func BuildLayout(f *agent.Fields, client string, probeW int, git Git, bill Billi
 	if !fitsLine(l1l, l1r, gap, st, wt) {
 		l1r = ""
 		gap = 1
-		if SegWidth(l1l) > wt-1 {
+		if st.ByteLimit > 0 {
+			if SegWidth(l1l) > wt-1 || ByteWidth(l1l) > st.ByteLimit {
+				l1l = TruncTailDual(l1l, wt-1, st.ByteLimit)
+			}
+		} else if SegWidth(l1l) > wt-1 {
 			l1l = TruncTail(l1l, wt-1)
 		}
 	}
@@ -309,9 +316,11 @@ func perfTiers(f *agent.Fields) []string {
 
 // gitSegment renders " branch *3/^2/v1/+9/-4 wt:name".
 func gitSegment(g Git, worktree string) string {
+	branch := OneLine(g.Branch)
+	worktree = OneLine(worktree)
 	var seg string
-	if g.Branch != "" {
-		seg = " " + g.Branch
+	if branch != "" {
+		seg = " " + branch
 		var items []string
 		if g.Dirty > 0 {
 			items = append(items, fmt.Sprintf("*%d", g.Dirty))
@@ -466,8 +475,12 @@ func buildLine2(f *agent.Fields, st Style, wt int, bill Billing) string {
 		}
 	}
 	line := line2At(f, st, 4, wt, bill)
-	if st.ByteLimit > 0 && ByteWidth(line) > st.ByteLimit {
-		line = TruncHeadDual(line, wt, st.ByteLimit)
+	if st.ByteLimit > 0 {
+		if SegWidth(line) > wt || ByteWidth(line) > st.ByteLimit {
+			line = TruncHeadDual(line, wt, st.ByteLimit)
+		}
+	} else if SegWidth(line) > wt {
+		line = TruncHead(line, wt)
 	}
 	return line
 }
@@ -508,8 +521,8 @@ func line2At(f *agent.Fields, st Style, lvl, wt int, bill Billing) string {
 	if model != "" {
 		parts = append(parts, model)
 	}
-	if lvl <= 2 && f.Version != "" {
-		parts = append(parts, "v"+f.Version)
+	if ver := OneLine(f.Version); lvl <= 2 && ver != "" {
+		parts = append(parts, "v"+ver)
 	}
 
 	rest := strings.Join(parts, " | ")

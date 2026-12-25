@@ -23,6 +23,9 @@ jobs:
         with:
           # Go 1.26 carries the Mach-O LC_UUID fix required by macOS runners.
           go-version: '1.26'
+      - name: gofmt
+        shell: bash
+        run: test -z "$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
       - name: go vet
         run: go vet ./...
       - name: go vet (diag build)
@@ -31,6 +34,8 @@ jobs:
         run: go build -tags diag -o statusline-diag ./cmd/statusline
       - name: go test
         run: go test ./...
+      - name: go test (diag build)
+        run: go test -tags diag ./internal/diag/
       - name: build
         shell: bash
         run: go build -trimpath -o statusline ./cmd/statusline

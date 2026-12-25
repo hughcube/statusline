@@ -29,16 +29,22 @@ func NormalizePath(p string) string {
 }
 
 // DisplayPath abbreviates the home prefix to ~ (drive letter is case-insensitive).
+// A prefix match requires a path separator boundary so /Users/alice-work does not
+// become ~-work when home is /Users/alice.
 func DisplayPath(dir, home string) string {
 	dir = NormalizePath(dir)
+	home = NormalizePath(home)
 	if dir == "" || home == "" {
 		return dir
 	}
-	if strings.HasPrefix(dir, home) {
+	hasBoundary := func(d, h string) bool {
+		return len(d) == len(h) || strings.HasSuffix(h, "/") || d[len(h)] == '/'
+	}
+	if strings.HasPrefix(dir, home) && hasBoundary(dir, home) {
 		return "~" + dir[len(home):]
 	}
 	if len(dir) > 2 && len(home) > 2 && strings.EqualFold(dir[:2], home[:2]) &&
-		len(dir) >= len(home) && dir[2:len(home)] == home[2:] {
+		len(dir) >= len(home) && dir[2:len(home)] == home[2:] && hasBoundary(dir, home) {
 		return "~" + dir[len(home):]
 	}
 	return dir
@@ -62,7 +68,7 @@ func OneLine(s string) string {
 	b.Grow(len(s))
 	space := true
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == '\u2028' || r == '\u2029' {
 			r = ' '
 		}
 		if r == ' ' {
@@ -261,20 +267,9 @@ func Normalize(f *agent.Fields, client string) *agent.Fields {
 	think := strings.ToLower(strings.TrimSpace(out.Think))
 	out.Effort, out.Think = effort, think
 
-	if client == "codebuddy" && (out.Effort == "" || out.Think == "") {
-		re, always := readCodeBuddyThinking()
-		if out.Effort == "" && re != "" && re != "auto" {
-			out.Effort = strings.ToLower(re)
-		}
-		if out.Think == "" {
-			if always == "false" {
-				out.Think = "no-think"
-				out.Effort = ""
-			} else {
-				out.Think = "think"
-			}
-		}
-	}
+	// Infer explicit effort / think annotations from the model name before
+	// falling back to CodeBuddy's settings defaults so a "(no-think)" model is
+	// never inverted into "think".
 	if out.Effort == "" {
 		for _, w := range parenWords(f.Model) {
 			if effortWords[w] != "" {
@@ -293,6 +288,20 @@ func Normalize(f *agent.Fields, client string) *agent.Fields {
 			}
 			if out.Think != "" {
 				break
+			}
+		}
+	}
+	if client == "codebuddy" && (out.Effort == "" || out.Think == "") {
+		re, always := readCodeBuddyThinking()
+		if out.Effort == "" && re != "" && re != "auto" {
+			out.Effort = strings.ToLower(re)
+		}
+		if out.Think == "" {
+			if always == "false" {
+				out.Think = "no-think"
+				out.Effort = ""
+			} else {
+				out.Think = "think"
 			}
 		}
 	}

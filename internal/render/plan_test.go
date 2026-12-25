@@ -34,11 +34,11 @@ func TestPlanName(t *testing.T) {
 
 func TestAccountPlanWithMultiplier(t *testing.T) {
 	cases := []struct {
-		name string
+		name  string
 		field *agent.Fields
-		acct string
-		mult string
-		want string
+		acct  string
+		mult  string
+		want  string
 	}{
 		{
 			name:  "ultra with scalar 5",

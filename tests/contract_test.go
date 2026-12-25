@@ -272,17 +272,24 @@ func TestContractLongEmailAndWeeklyReset(t *testing.T) {
 		}`, tw)
 	}
 
-	now := time.Now()
-	w7Time := now.Add(66360 * time.Second).Format("02 15:04")
+	before := time.Now().Add(66360 * time.Second).Format("02 15:04")
 
 	// 宽度 130 下（完整账号 41 列放不下），账号优先向左截断为 kakuturichenn…(Pro)，5h 和周重置时间均应显示
 	out := renderBar(t, makePayload(130), 130)
+	after := time.Now().Add(66360 * time.Second).Format("02 15:04")
 	assertParts(t, out, "kakuturi", "…(Pro)", "P·0%", "/78%", "G·4%", "/2%", "Argon·1%", "Gemini 3.8 Flash 1.0M high", "v1.5.3")
-	assertParts(t, out, "("+w7Time+")")
+	if !strings.Contains(out, "("+before+")") && !strings.Contains(out, "("+after+")") {
+		t.Errorf("missing weekly reset time (%q or %q)\noutput:\n%s", before, after, out)
+	}
 
 	// 宽度 160 下（放得下全部），账号完整显示，不应带截断省略号
+	beforeWide := time.Now().Add(66360 * time.Second).Format("02 15:04")
 	outWide := renderBar(t, makePayload(160), 160)
-	assertParts(t, outWide, "kakuturichennakrishna@gmail.com(Pro)", "("+w7Time+")")
+	afterWide := time.Now().Add(66360 * time.Second).Format("02 15:04")
+	assertParts(t, outWide, "kakuturichennakrishna@gmail.com(Pro)")
+	if !strings.Contains(outWide, "("+beforeWide+")") && !strings.Contains(outWide, "("+afterWide+")") {
+		t.Errorf("missing weekly reset time (%q or %q)\noutput:\n%s", beforeWide, afterWide, outWide)
+	}
 }
 
 func TestContractPlanTrialSuffix(t *testing.T) {

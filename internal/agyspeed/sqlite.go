@@ -110,7 +110,10 @@ func openSQLite(dbPath, walPath string, prev *walState, allow func() bool) (*sql
 				_ = wf.Close()
 			}
 			nextWAL = ws
-		} else if !errors.Is(err, os.ErrNotExist) {
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) {
+			// On Windows, a WAL file being deleted on close returns
+			// STATUS_DELETE_PENDING (mapped to os.ErrPermission); fall back to
+			// reading the main DB file cleanly instead of aborting.
 			_ = dbf.Close()
 			return nil, nil, err
 		}
@@ -180,8 +183,11 @@ func scanWAL(f *os.File, pageSize int, prev *walState, allow func() bool) (*walS
 		Page1Ok: false,
 	}
 
-	// Resume from previously verified committed prefix if the WAL generation matches.
+	// Resume from previously verified committed prefix if the WAL generation
+	// matches and the cached page map is complete (when Pages was dropped due to
+	// maxCachedWALPages, rescan from byte 32 so earlier dirty pages are not lost).
 	if prev != nil &&
+		(prev.Off == walHeaderSize || len(prev.Pages) > 0) &&
 		prev.Seq == seq &&
 		prev.Salt1 == salt1 &&
 		prev.Salt2 == salt2 &&
@@ -297,14 +303,33 @@ func walProbeUnchanged(walPath string, walSize int64, hdr cacheHeader) bool {
 		return false
 	}
 
-	// Always probe the next frame slot directly rather than gating on walSize,
+	// Always probe from hdr.WALOff directly rather than gating on walSize,
 	// because NTFS can lag directory-entry EndOfFile updates on an open WAL
-	// handle while ReadAt still sees newly appended bytes.
+	// handle while ReadAt still sees newly appended bytes. Walk past trailing
+	// uncommitted frames (dbSize == 0) so an uncommitted tail does not defeat
+	// the hot path on every frame.
+	pageSize := int64(binary.BigEndian.Uint32(wh[8:12]))
+	if pageSize < 512 || pageSize > 65536 || (pageSize&(pageSize-1)) != 0 {
+		return false
+	}
+	frameSize := walFrameHdrSize + pageSize
+	off := hdr.WALOff
 	var fh [walFrameHdrSize]byte
-	if _, err := f.ReadAt(fh[:], hdr.WALOff); err == nil {
+	for steps := 0; steps < 64; steps++ {
+		if _, err := f.ReadAt(fh[:], off); err != nil {
+			break
+		}
 		fSalt1 := binary.BigEndian.Uint32(fh[8:12])
 		fSalt2 := binary.BigEndian.Uint32(fh[12:16])
-		if fSalt1 == hdr.WALSalt1 && fSalt2 == hdr.WALSalt2 {
+		if fSalt1 != hdr.WALSalt1 || fSalt2 != hdr.WALSalt2 {
+			break
+		}
+		// dbSize > 0 marks a committed transaction frame -> WAL has new data.
+		if binary.BigEndian.Uint32(fh[4:8]) > 0 {
+			return false
+		}
+		off += frameSize
+		if steps == 63 {
 			return false
 		}
 	}

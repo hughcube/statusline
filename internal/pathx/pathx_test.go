@@ -2,25 +2,40 @@ package pathx
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-func TestNative(t *testing.T) {
-	if got := Native("C:/Users/x"); got != "C:/Users/x" {
+func TestNativeWindowsMapping(t *testing.T) {
+	if got := nativeWindows("C:/Users/x"); got != "C:/Users/x" {
 		t.Errorf("native path must pass through: %q", got)
 	}
-	if got := Native("/c/Users/x"); got != "C:/Users/x" {
+	if got := nativeWindows("/c/Users/x"); got != "C:/Users/x" {
 		t.Errorf("/c/ form: %q", got)
 	}
-	if got := Native("/tmp"); got != os.TempDir() {
+	if got := nativeWindows("/tmp"); got != os.TempDir() {
 		t.Errorf("/tmp mapping: %q", got)
 	}
-	if got := Native("/tmp/a/b"); !strings.HasSuffix(got, "/a/b") {
+	if got := nativeWindows("/tmp/a/b"); !strings.HasSuffix(got, "/a/b") {
 		t.Errorf("/tmp prefix mapping: %q", got)
 	}
-	if got := Native(""); got != "" {
+	if got := nativeWindows(""); got != "" {
 		t.Errorf("empty must stay empty: %q", got)
+	}
+}
+
+func TestNativePlatformBehavior(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		if got := Native("/c/Users/x"); got != "C:/Users/x" {
+			t.Errorf("windows /c/ mapping: %q", got)
+		}
+	} else {
+		for _, p := range []string{"/tmp/demo", "/u/alice", "/c/work"} {
+			if got := Native(p); got != p {
+				t.Errorf("non-windows must not rewrite %q, got %q", p, got)
+			}
+		}
 	}
 }
 

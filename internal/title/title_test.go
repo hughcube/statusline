@@ -292,3 +292,25 @@ func TestRenderSelfHealsWorkingToIdle(t *testing.T) {
 		t.Fatalf("Render with pending tools should NOT be idle, got %q", gotWorking)
 	}
 }
+
+func TestCleanStripsControlCharsAndPreservesUTF8(t *testing.T) {
+	in := "hello\x1b]0;pwn\x07\u0085\u2028world"
+	got := clean(in)
+	if strings.ContainsAny(got, "\x1b\x07\u0085\u2028") {
+		t.Fatalf("clean leaked control chars: %q", got)
+	}
+	longCJK := strings.Repeat("测", 80)
+	gotCJK := clean(longCJK)
+	if gotCJK != longCJK {
+		t.Fatalf("clean split/truncated 80 runes of CJK: len=%d", len([]rune(gotCJK)))
+	}
+	if !strings.Contains(matchRequestLine(`{"type":"USER_INPUT","text":"say \"hi\" now"}`), "say hi now") {
+		t.Fatalf("matchRequestLine truncated on escaped quote: %q", matchRequestLine(`{"type":"USER_INPUT","text":"say \"hi\" now"}`))
+	}
+	if got := matchRequestLine(`{"type":"USER_INPUT","content":"\u4e2d\u6587\u6d4b\u8bd5"}`); got != "中文测试" {
+		t.Fatalf("matchRequestLine corrupted \\uXXXX escape: %q", got)
+	}
+	if FromCache("/../../xx") != "" || FromCache("CON.12345") != "" {
+		t.Fatalf("FromCache accepted unsafe session id")
+	}
+}

@@ -227,6 +227,14 @@ func LoadFromFile(cacheDir, sessionID, path string, allow func() bool) float64 {
 	if start == 0 && size > coldTailBytes {
 		start = size - coldTailBytes
 	}
+	if size == 0 {
+		// Transcript was truncated to empty: clear stale speed and seal.
+		writeCache(cachePath, cacheEntry{
+			Version: cacheVersion, Path: path, Size: 0, Mtime: mtime,
+			At: time.Now().UnixNano(),
+		})
+		return 0
+	}
 	chunk := size - start
 	if chunk <= 0 {
 		// The size moved but no byte was added: nothing to learn from it, and
@@ -393,7 +401,7 @@ func readSeal(path string, offset int64) string {
 		return ""
 	}
 	b, err := readRange(path, offset-n, n)
-	if err != nil {
+	if err != nil || len(b) == 0 {
 		return ""
 	}
 	sum := sha256.Sum256(b)

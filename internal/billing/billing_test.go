@@ -387,6 +387,26 @@ func TestSpawnWorkerRefusesTestBinary(t *testing.T) {
 	}
 }
 
+func TestBillingRejectsNaNAndInfAndHandlesClockRollback(t *testing.T) {
+	if got := formatAmount("CNY", "NaN", true); got != "" {
+		t.Fatalf("formatAmount(NaN) = %q, want empty", got)
+	}
+	if got := formatAmount("CNY", "+Inf", true); got != "" {
+		t.Fatalf("formatAmount(+Inf) = %q, want empty", got)
+	}
+	if got := toFloat(json.RawMessage(`"NaN"`)); got != 0 {
+		t.Fatalf("toFloat(NaN) = %v, want 0", got)
+	}
+	if got := toFloat(json.RawMessage(`"+Inf"`)); got != 0 {
+		t.Fatalf("toFloat(+Inf) = %v, want 0", got)
+	}
+	now := time.Unix(1762473600, 0)
+	future := entry{lastAttempt: now.Add(time.Hour), status: statusOK}
+	if !shouldRefresh(future, now, 60*time.Second) {
+		t.Fatal("shouldRefresh must trigger when clock rolled back before lastAttempt")
+	}
+}
+
 func BenchmarkLoadCacheHit(b *testing.B) {
 	b.Setenv("STATUSLINE_TESTING", "")
 	b.Setenv("STATUSLINE_BILLING", "")

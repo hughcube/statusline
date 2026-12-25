@@ -210,8 +210,7 @@ bar does not show daily or monthly spend.
 | :--- | :--- |
 | Normal | `DeepSeek ¥10.26` |
 | Account cannot call the API | `DeepSeek ¥0.00!` |
-| Cache older than 2×TTL, or refresh failed | `DeepSeek ¥10.26?` |
-| Older than `max(2h, 3×TTL)` | balance hidden |
+| Cache older than 2×TTL, or refresh failed | `DeepSeek ¥10.26?` (cached value stays visible so the bar never blanks out) |
 | Narrow width | drop `DeepSeek` first (`¥10.26`), then hide the amount with the account context |
 
 **Detection and credential**
@@ -237,7 +236,7 @@ bar does not show daily or monthly spend.
   performs network I/O. An expired entry starts a detached worker (3 s request
   timeout); the current frame returns the previous value immediately.
 - Default refresh interval 60 s; failures back off 60 s; `?` appears after
-  2×TTL; the value is hidden after `max(2h, 3×TTL)`.
+  2×TTL (the last good value stays rendered with `?` instead of blanking out).
 
 **Environment variables**
 

@@ -48,6 +48,7 @@ func doRequest(ctx context.Context, method, endpoint string, headers map[string]
 	maxTime := strconv.FormatFloat(timeout.Seconds(), 'f', 3, 64)
 
 	args := []string{
+		"-q",
 		"-sS",
 		"--max-redirs", "0",
 		"--max-filesize", strconv.Itoa(maxBody),
@@ -82,8 +83,9 @@ func doRequest(ctx context.Context, method, endpoint string, headers map[string]
 		cmd.Stdin = strings.NewReader(cfg.String())
 	}
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	stdout := &cappedTailWriter{maxBody: maxBody}
+	var stderr bytes.Buffer
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
@@ -110,6 +112,57 @@ func doRequest(ctx context.Context, method, endpoint string, headers map[string]
 		respBody = respBody[:maxBody]
 	}
 	return code, respBody, nil
+}
+
+// cappedTailWriter bounds memory for chunked responses (which bypass curl's
+// --max-filesize check) while still preserving the trailing "\n<code>" line
+// emitted by -w "\n%{http_code}". head reserves extra slack above maxBody so a
+// legal body near maxBody never lets the "\n<code>" suffix bleed into respBody.
+type cappedTailWriter struct {
+	maxBody int
+	head    bytes.Buffer
+	tail    []byte
+	capped  bool
+}
+
+const (
+	tailKeepBytes = 64
+	headSlack     = 16
+)
+
+func (w *cappedTailWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	if !w.capped {
+		capLimit := w.maxBody + headSlack
+		room := capLimit - w.head.Len()
+		if n <= room {
+			w.head.Write(p)
+			return n, nil
+		}
+		if room > 0 {
+			w.head.Write(p[:room])
+		}
+		w.capped = true
+	}
+	if len(p) >= tailKeepBytes {
+		w.tail = append(w.tail[:0], p[len(p)-tailKeepBytes:]...)
+	} else {
+		w.tail = append(w.tail, p...)
+		if len(w.tail) > tailKeepBytes {
+			w.tail = append(w.tail[:0], w.tail[len(w.tail)-tailKeepBytes:]...)
+		}
+	}
+	return n, nil
+}
+
+func (w *cappedTailWriter) Bytes() []byte {
+	if !w.capped {
+		return w.head.Bytes()
+	}
+	out := make([]byte, 0, w.head.Len()+len(w.tail))
+	out = append(out, w.head.Bytes()...)
+	out = append(out, w.tail...)
+	return out
 }
 
 func escapeCurlString(s string) string {

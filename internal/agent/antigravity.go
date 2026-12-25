@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -221,7 +222,7 @@ func parseAntigravityQuotas(p *Payload) []Quota {
 // readAntigravityTitle reads the session title directly from the Antigravity
 // annotations file (~/.gemini/antigravity-cli/annotations/<sid>.pbtxt).
 func readAntigravityTitle(sessionID string) string {
-	if sessionID == "" {
+	if !isSafeSessionID(sessionID) {
 		return ""
 	}
 	base := os.Getenv("AI_APP_DATA_DIR")
@@ -240,24 +241,153 @@ func readAntigravityTitle(sessionID string) string {
 	if err != nil {
 		return ""
 	}
-	s := string(b)
-	idx := strings.Index(s, "title:")
-	if idx < 0 {
-		return ""
-	}
-	rest := strings.TrimSpace(s[idx+len("title:"):])
-	if strings.HasPrefix(rest, "\"") {
-		rest = rest[1:]
-		if end := strings.Index(rest, "\""); end >= 0 {
-			return strings.TrimSpace(rest[:end])
+	return parsePbtxtTitle(string(b))
+}
+
+// parsePbtxtTitle extracts a top-level `title: "..."` string value from a
+// Protobuf Text Format document, supporting adjacent multi-line quoted string
+// concatenation and pbtxt escape sequences (\n, \r, \t, \ooo octal UTF-8 bytes,
+// \xHH, \uHHHH).
+func parsePbtxtTitle(doc string) string {
+	lines := strings.Split(doc, "\n")
+	for idx, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if !strings.HasPrefix(line, "title:") {
+			continue
+		}
+		// Collect this line's remainder plus any indented continuation string lines.
+		rest := strings.TrimSpace(line[len("title:"):])
+		var combined strings.Builder
+		combined.WriteString(rest)
+		for j := idx + 1; j < len(lines); j++ {
+			next := strings.TrimSpace(lines[j])
+			if strings.HasPrefix(next, "\"") {
+				combined.WriteByte(' ')
+				combined.WriteString(next)
+				continue
+			}
+			break
+		}
+		s := combined.String()
+		var out []byte
+		i := 0
+		found := false
+		for i < len(s) {
+			for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
+				i++
+			}
+			if i >= len(s) || s[i] != '"' {
+				break
+			}
+			found = true
+			i++ // skip opening '"'
+			for i < len(s) {
+				c := s[i]
+				if c == '"' {
+					i++
+					break
+				}
+				if c != '\\' {
+					out = append(out, c)
+					i++
+					continue
+				}
+				i++
+				if i >= len(s) {
+					break
+				}
+				switch e := s[i]; e {
+				case 'n', 'r', 't':
+					out = append(out, ' ')
+					i++
+				case '"', '\'', '\\':
+					out = append(out, e)
+					i++
+				case 'x', 'X':
+					if i+2 < len(s) {
+						if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+							out = append(out, byte(v))
+							i += 3
+							continue
+						}
+					}
+					out = append(out, e)
+					i++
+				case 'u':
+					if i+4 < len(s) {
+						if v, err := strconv.ParseUint(s[i+1:i+5], 16, 32); err == nil {
+							out = append(out, string(rune(v))...)
+							i += 5
+							continue
+						}
+					}
+					out = append(out, e)
+					i++
+				default:
+					if e >= '0' && e <= '7' {
+						end := i + 1
+						for end < len(s) && end < i+3 && s[end] >= '0' && s[end] <= '7' {
+							end++
+						}
+						if v, err := strconv.ParseUint(s[i:end], 8, 8); err == nil {
+							out = append(out, byte(v))
+							i = end
+							continue
+						}
+					}
+					out = append(out, e)
+					i++
+				}
+			}
+		}
+		if found {
+			return strings.TrimSpace(string(out))
 		}
 	}
 	return ""
 }
 
+func isSafeSessionID(sid string) bool {
+	if sid == "" || len(sid) > 128 || sid == "." || sid == ".." || strings.Contains(sid, "..") {
+		return false
+	}
+	if strings.ContainsAny(sid, `/\:*?"<>|`) {
+		return false
+	}
+	for i := 0; i < len(sid); i++ {
+		c := sid[i]
+		if c < 0x20 || c >= 0x7f {
+			return false
+		}
+	}
+	base := sid
+	if idx := strings.IndexByte(base, '.'); idx >= 0 {
+		base = base[:idx]
+	}
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return false
+	}
+	if len(base) == 4 {
+		prefix := strings.ToUpper(base[:3])
+		if (prefix == "COM" || prefix == "LPT") && base[3] >= '1' && base[3] <= '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // isUUID checks whether s matches the standard 36-char or 32-char hex UUID format.
 func isUUID(s string) bool {
 	if len(s) == 36 && s[8] == '-' && s[13] == '-' && s[18] == '-' && s[23] == '-' {
+		for i, r := range s {
+			if i == 8 || i == 13 || i == 18 || i == 23 {
+				continue
+			}
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+				return false
+			}
+		}
 		return true
 	}
 	if len(s) == 32 {

@@ -137,7 +137,8 @@ func LoadFromDir(appDataDir, cacheDir, sessionID string, outTokens int64, allow 
 	var prevWAL *walState
 	var cachedRoot uint32
 	sameDB := haveCache && hdr.DBMtime == dbMtime && hdr.DBSize == dbSize
-	if haveCache && cachePath != "" && walSize > 0 && hdr.WALOff >= walHeaderSize && hdr.WALOff <= walSize {
+	if haveCache && cachePath != "" && walSize > 0 && hdr.WALOff >= walHeaderSize && hdr.WALOff <= walSize &&
+		(hdr.WALOff == walHeaderSize || hdr.PageCount > 0) {
 		if full, ok := readCacheFull(cachePath); ok {
 			prevWAL = &walState{
 				Seq:   full.WALSeq,
@@ -227,14 +228,20 @@ func LoadFromDir(appDataDir, cacheDir, sessionID string, outTokens int64, allow 
 		if synced {
 			next.Flags |= cacheFlagSynced
 		}
-		if res.WAL != nil && len(res.WAL.Pages) <= maxCachedWALPages {
+		if res.WAL != nil {
+			// Always persist the WAL checkpoint header (Seq/Salts/Off) so
+			// walProbeUnchanged stays effective on unchanged frames even when
+			// distinct dirty pages exceed maxCachedWALPages (in which case we
+			// only drop the cached page map).
 			next.WALSeq = res.WAL.Seq
 			next.WALSalt1 = res.WAL.Salt1
 			next.WALSalt2 = res.WAL.Salt2
 			next.WALOff = res.WAL.Off
 			next.WALS0 = res.WAL.S0
 			next.WALS1 = res.WAL.S1
-			next.Pages = res.WAL.Pages
+			if len(res.WAL.Pages) <= maxCachedWALPages {
+				next.Pages = res.WAL.Pages
+			}
 		}
 		writeCacheAtomic(cachePath, &next)
 		maybePruneDir(filepath.Dir(cachePath))

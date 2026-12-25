@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -189,6 +190,7 @@ func doRequest(ctx context.Context, method, endpoint string, headers map[string]
 		bodyLen = uintptr(len(body))
 	}
 	okRet, _, callErr = procWinHttpSendRequest.Call(hReq, 0, 0, bodyPtr, bodyLen, bodyLen, 0)
+	runtime.KeepAlive(body)
 	if okRet == 0 {
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()

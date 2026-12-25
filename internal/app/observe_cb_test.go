@@ -201,19 +201,26 @@ func TestCreditsSnapRefusesWhatTheBarCannotDraw(t *testing.T) {
 		}, false},
 	}
 	for _, tc := range cases {
-		got := creditsSnap(tc.st)
+		got := creditsSnap(tc.st, now)
 		if (got == nil) != tc.wantNil {
 			t.Errorf("%s: nil=%v, want nil=%v (%+v)", tc.name, got == nil, tc.wantNil, got)
 		}
 	}
 
-	// 发布出去的数字必须与状态栏渲染的完全同源。
+	// 发布出去的数字必须与状态栏渲染的完全同源，同时自动过滤跨天已过去的旧日期。
 	snap := creditsSnap(billing.State{
 		Provider: billing.ProviderCodeBuddy, FetchedAt: now, Amount: "3,660",
 		AmountValue: 3660, ExpiringValue: 75, Stale: true, Err: "http 500",
-	})
+		Expiries: []billing.Expiry{
+			{Day: "2000-01-01", Amount: 10},
+			{Day: "2099-01-01", Amount: 75},
+		},
+	}, now)
 	if snap == nil || snap.Total != 3660 || !snap.Stale || snap.Error != "http 500" {
 		t.Fatalf("上次成功 + 本次失败时必须带 stale 发布: %+v", snap)
+	}
+	if len(snap.Expiries) != 1 || snap.Expiries[0].Date != "2099-01-01" {
+		t.Fatalf("历史过期日期应被过滤: %+v", snap.Expiries)
 	}
 }
 

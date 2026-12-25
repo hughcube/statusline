@@ -14,6 +14,7 @@ import (
 	"github.com/hughcube/statusline/internal/budget"
 	"github.com/hughcube/statusline/internal/cbspeed"
 	"github.com/hughcube/statusline/internal/gitstats"
+	"github.com/hughcube/statusline/internal/localtime"
 	"github.com/hughcube/statusline/internal/mcpcfg"
 	"github.com/hughcube/statusline/internal/observe"
 	"github.com/hughcube/statusline/internal/pathx"
@@ -38,8 +39,13 @@ type BarResult struct {
 
 // BarOptions configures optional bar rendering and side-channel features.
 type BarOptions struct {
+	// WidthOverride acts like STATUSLINE_WIDTH (below live file and payload
+	// terminal_width, preserving the legacy shell contract used by golden tests).
 	WidthOverride int
-	MCPEnabled    bool
+	// ForceWidth unconditionally overrides every automatic width source (used by
+	// the explicit CLI --width debugging flag).
+	ForceWidth int
+	MCPEnabled bool
 	// Observe is the frame's decision: "" (or blank) defers to STATUSLINE_OBSERVE,
 	// and any other value decides on its own ("off" disables a frame the
 	// environment turned on). The agent is whoever invoked us, not a parameter.
@@ -51,7 +57,7 @@ type BarOptions struct {
 }
 
 // Bar renders the two status lines without the MCP segment. widthOverride >
-// 20 forces a width (debug and tests only).
+// 20 acts like STATUSLINE_WIDTH (tests and legacy fallback).
 func Bar(raw []byte, agentName string, widthOverride int) BarResult {
 	return BarWithOptions(raw, agentName, BarOptions{WidthOverride: widthOverride})
 }
@@ -110,11 +116,18 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 		}
 	}
 
-	envWidth := ""
-	if opts.WidthOverride > 20 {
-		envWidth = strconv.Itoa(opts.WidthOverride)
+	var probeW int
+	var src widthsource.Source
+	if opts.ForceWidth >= 20 {
+		probeW = opts.ForceWidth
+		src = widthsource.SourceEnv
+	} else {
+		envWidth := ""
+		if opts.WidthOverride > 20 {
+			envWidth = strconv.Itoa(opts.WidthOverride)
+		}
+		probeW, src = widthsource.Resolve(jsonWidth(p, a.Name()), envWidth)
 	}
-	probeW, src := widthsource.Resolve(jsonWidth(p, a.Name()), envWidth)
 
 	var cacheDir string
 	getCacheDir := func() string {
@@ -187,7 +200,7 @@ func BarWithOptions(raw []byte, agentName string, opts BarOptions) BarResult {
 	if observeCB && haveSrc && budget.Allow() {
 		now := time.Now()
 		observe.RecordCodeBuddy(getCacheDir(), observe.CodeBuddyIdentity{UID: cred.UID, Account: cred.Account},
-			p, creditsSnap(bstate), now)
+			p, creditsSnap(bstate, now), now)
 	}
 
 	mark("observe", t)
@@ -251,7 +264,7 @@ func jsonWidth(p *agent.Payload, name string) int64 {
 //   - the cached payload did not parse (Amount empty) -> the bar draws nothing,
 //     so a "0 credits" file would be a lie no other frame ever showed;
 //   - a different provider -> not our schema.
-func creditsSnap(st billing.State) *observe.CreditsSnap {
+func creditsSnap(st billing.State, now time.Time) *observe.CreditsSnap {
 	if st.Provider != billing.ProviderCodeBuddy || st.FetchedAt.IsZero() || st.Amount == "" {
 		return nil
 	}
@@ -261,10 +274,16 @@ func creditsSnap(st billing.State) *observe.CreditsSnap {
 		FetchedAt:   st.FetchedAt.UTC().Format(time.RFC3339),
 		Stale:       st.Stale,
 		Error:       st.Err,
+		Expiries:    make([]observe.ExpiryDay, 0, len(st.Expiries)),
 	}
 	// st.Expiries 是 worker 预先按本地日历日分好组的：帧里绝不做时区换算，
-	// Windows 上进程首次触碰 time.Local 要几十毫秒，那一帧就会超时消失。
+	// 仅用无注册表开销的 localtime.Format 过滤已过去的历史日期，避免跨天离线时
+	// credits.expiries 仍携带昨天已过期的条目。
+	today := localtime.Format(now, "2006-01-02")
 	for _, e := range st.Expiries {
+		if e.Day != "" && e.Day < today {
+			continue
+		}
 		snap.Expiries = append(snap.Expiries, observe.ExpiryDay{Date: e.Day, Amount: e.Amount})
 	}
 	return snap
@@ -281,6 +300,8 @@ func CacheDir() string {
 			home = os.Getenv("USERPROFILE")
 		}
 		root = filepath.Join(pathx.Native(home), ".cache")
+	} else {
+		root = pathx.Native(root)
 	}
 	// A relative AI_CACHE_HOME would otherwise resolve against this process's
 	// working directory (the project being edited), while the launcher and the

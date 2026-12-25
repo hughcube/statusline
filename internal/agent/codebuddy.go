@@ -43,14 +43,27 @@ func (CodeBuddy) Parse(p *Payload) *Fields {
 		f.Worktree = p.Str("worktree", "name")
 	}
 
-	// current_usage first, cumulative totals as the fallback.
+	// current_usage first, cumulative totals as the fallback when current_usage
+	// is absent or carries no usage token keys (avoid falling back to cumulative
+	// totals on a 100%-cached turn where current_usage.input_tokens is 0 while
+	// still falling back when current_usage is an empty placeholder object {}).
+	cuMap, _ := p.Get("context_window", "current_usage").(map[string]any)
+	hasCU := false
+	for _, k := range []string{"input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"} {
+		if _, ok := cuMap[k]; ok {
+			hasCU = true
+			break
+		}
+	}
 	f.InTokens = p.Int("context_window", "current_usage", "input_tokens")
 	f.OutTokens = p.Int("context_window", "current_usage", "output_tokens")
-	if f.InTokens == 0 {
-		f.InTokens = p.Int("context_window", "total_input_tokens")
-	}
-	if f.OutTokens == 0 {
-		f.OutTokens = p.Int("context_window", "total_output_tokens")
+	if !hasCU {
+		if f.InTokens == 0 {
+			f.InTokens = p.Int("context_window", "total_input_tokens")
+		}
+		if f.OutTokens == 0 {
+			f.OutTokens = p.Int("context_window", "total_output_tokens")
+		}
 	}
 	f.CacheRead = p.Int("context_window", "current_usage", "cache_read_input_tokens")
 	if f.CacheRead == 0 {

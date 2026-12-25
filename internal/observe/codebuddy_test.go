@@ -633,3 +633,23 @@ func TestRecordCodeBuddyRewritesFutureStampedFile(t *testing.T) {
 		t.Fatalf("时钟回拨后应立即重写, got %q", got)
 	}
 }
+
+func TestExtractQuotaWindowDropsMillisecondEpoch(t *testing.T) {
+	now := time.Date(2026, 12, 1, 8, 30, 0, 0, time.UTC)
+	p := agent.Parse([]byte(`{"rate_limits":{"five_hour":{"used_percentage":25,"resets_at":1762473600000}}}`))
+	q := extractRateLimits(p, now)
+	if q == nil || q.FiveHour == nil {
+		t.Fatalf("expected five_hour window, got %+v", q)
+	}
+	if q.FiveHour.ResetsAt != "" {
+		t.Fatalf("millisecond resets_at must be dropped, got %q", q.FiveHour.ResetsAt)
+	}
+}
+
+func TestAntigravityRejectsDOSDeviceEmail(t *testing.T) {
+	for _, bad := range []string{"CON.@a", "NUL.@b", "COM1.@c", "a@b.", strings.Repeat("a", 130) + "@b"} {
+		if isSafeEmail(bad) {
+			t.Errorf("isSafeEmail(%q) = true, want false", bad)
+		}
+	}
+}

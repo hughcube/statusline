@@ -11,12 +11,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hughcube/statusline/internal/pathx"
 )
 
 // Enabled reports whether this build captures diagnostics.
 func Enabled() bool { return true }
 
-// Dir returns the capture root.
+// Dir returns the capture root, matching app.CacheDir path normalization.
 func Dir() string {
 	root := os.Getenv("AI_CACHE_HOME")
 	if root == "" {
@@ -24,7 +26,14 @@ func Dir() string {
 		if home == "" {
 			home = os.Getenv("USERPROFILE")
 		}
-		root = filepath.Join(home, ".cache")
+		root = filepath.Join(pathx.Native(home), ".cache")
+	} else {
+		root = pathx.Native(root)
+	}
+	if !filepath.IsAbs(root) {
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
 	}
 	return filepath.Join(root, "statusline", DirName)
 }
@@ -152,11 +161,13 @@ func currentBuild() build {
 }
 
 func writeAtomic(path string, data []byte) {
-	tmp := path + ".tmp"
+	tmp := fmt.Sprintf("%s.%d.%d.tmp", path, os.Getpid(), time.Now().UnixNano())
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return
 	}
-	_ = os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+	}
 }
 
 func nextSeq(dir string) int {

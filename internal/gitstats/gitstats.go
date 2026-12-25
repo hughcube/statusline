@@ -32,8 +32,9 @@ import (
 const TTL = 60 * time.Second
 
 // lockTTL bounds how long a refresh may hold the lock before another frame may
-// steal it.
-const lockTTL = 10 * time.Second
+// steal it. Kept above 2*gitTimeout + Windows process startup (~11s) so a slow
+// repository does not trigger overlapping workers.
+const lockTTL = 15 * time.Second
 
 // gitTimeout bounds a single background git invocation so a stalled subprocess
 // cannot linger indefinitely.
@@ -203,7 +204,9 @@ func writeCache(path string, st Stats) {
 	}, "\t")
 	tmp := fmt.Sprintf("%s.%d.%d.tmp", path, os.Getpid(), time.Now().UnixNano())
 	if os.WriteFile(tmp, []byte(line), 0o644) == nil {
-		_ = os.Rename(tmp, path)
+		if os.Rename(tmp, path) != nil {
+			_ = os.Remove(tmp)
+		}
 	}
 }
 

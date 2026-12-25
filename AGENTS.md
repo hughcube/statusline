@@ -177,7 +177,8 @@ only when `ANTHROPIC_BASE_URL` is the **official** host
   from its inherited environment (never argv), has a 3 s request timeout, and
   writes atomically via `.tmp` + rename.
 - Defaults: 60 s TTL (`STATUSLINE_BILLING_TTL` seconds, minimum 30), 60 s error
-  backoff, `?` after 2×TTL, hidden after `max(2h, 3×TTL)`.
+  backoff, `?` after 2×TTL (last good balance stays rendered with `?` so the bar
+  never suddenly blanks out).
 - `STATUSLINE_BILLING=off` disables it; `STATUSLINE_TESTING=1` disables it in
   tests so golden frames stay deterministic.
 - The quota segment (`23%(18:30)/41%(08 09:00)`) is separate: it comes from the

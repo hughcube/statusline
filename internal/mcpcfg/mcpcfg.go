@@ -38,6 +38,7 @@ import (
 
 // Count returns the number of enabled servers and the number of defined ones.
 func Count(kind, dir string) (enabled, total int) {
+	dir = pathx.Native(dir)
 	if dir == "" {
 		return 0, 0
 	}
@@ -83,6 +84,7 @@ func Count(kind, dir string) (enabled, total int) {
 }
 
 func countFresh(kind, dir string) (enabled, total int) {
+	dir = pathx.Native(dir)
 	if dir == "" {
 		return 0, 0
 	}
@@ -167,8 +169,11 @@ func CountCachedBudget(cacheDir, kind, dir string, allow func() bool) (enabled, 
 			r, ok = readRecord(path)
 		}
 	}
-	if ok && time.Since(time.UnixMilli(r.At)) < diskTTL {
-		return r.Enabled, r.Total
+	if ok {
+		elapsed := time.Since(time.UnixMilli(r.At))
+		if elapsed >= 0 && elapsed < diskTTL {
+			return r.Enabled, r.Total
+		}
 	}
 	if ok && allow != nil && !allow() {
 		return r.Enabled, r.Total
@@ -230,9 +235,11 @@ func writeRecord(path string, enabled, total int) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
+	tmp := fmt.Sprintf("%s.%d.%d.tmp", path, os.Getpid(), time.Now().UnixNano())
 	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, path)
+		if os.Rename(tmp, path) != nil {
+			_ = os.Remove(tmp)
+		}
 	}
 }
 
@@ -246,6 +253,7 @@ var (
 // candidateFiles must list exactly the files the count functions read, so the
 // cache key changes whenever any of them does.
 func candidateFiles(kind, home, dir string) []string {
+	dir = pathx.Native(dir)
 	switch kind {
 	case "codebuddy":
 		return []string{
@@ -258,7 +266,10 @@ func candidateFiles(kind, home, dir string) []string {
 	case "claude":
 		return []string{
 			filepath.Join(home, ".claude.json"),
+			filepath.Join(home, ".claude", "settings.json"),
 			filepath.Join(dir, ".mcp.json"),
+			filepath.Join(dir, ".claude", "settings.json"),
+			filepath.Join(dir, ".claude", "settings.local.json"),
 		}
 	case "antigravity":
 		return []string{filepath.Join(home, ".gemini", "config", "mcp_config.json")}
@@ -283,9 +294,9 @@ func candidateFiles(kind, home, dir string) []string {
 
 func homeDir() string {
 	if h := os.Getenv("USERPROFILE"); h != "" {
-		return h
+		return pathx.Native(h)
 	}
-	return os.Getenv("HOME")
+	return pathx.Native(os.Getenv("HOME"))
 }
 
 // stamps renders (mtime,size) for every path; a missing file has a stable
@@ -325,6 +336,7 @@ func itoa(n int64) string {
 // normKey makes project keys comparable: separators unified, case folded, no
 // trailing slash. Windows project keys use backslashes and a lowercase drive.
 func normKey(p string) string {
+	p = pathx.Native(p)
 	p = strings.ReplaceAll(p, "\\", "/")
 	p = strings.ToLower(p)
 	return strings.TrimSuffix(p, "/")
@@ -529,42 +541,67 @@ func countCodeBuddy(home, dir string) (enabled, total int) {
 }
 
 func countClaude(home, dir string) (enabled, total int) {
+	dir = pathx.Native(dir)
 	doc := readJSONC(filepath.Join(home, ".claude.json"))
 	local := projectEntry(doc, dir)
 
 	servers := map[string]string{}      // name -> scope
-	builtinOff := map[string]bool{}     // per-entry "disabled": true
+	builtinOff := map[string]bool{}     // per-entry "disabled": true (layered: local > project > user)
 	localDisabled := map[string]bool{}  // projects[dir].disabledMcpServers
-	projectDenied := map[string]bool{}  // projects[dir].disabledMcpjsonServers
-	projectAllowed := map[string]bool{} // projects[dir].enabledMcpjsonServers
+	projectDenied := map[string]bool{}  // disabledMcpjsonServers
+	projectAllowed := map[string]bool{} // enabledMcpjsonServers
 	allProject := false
 
-	if doc != nil {
-		if m, ok := doc["mcpServers"].(map[string]any); ok {
-			addServers(servers, m, "user")
-			for name, raw := range m {
-				if entry, ok := raw.(map[string]any); ok {
-					if d, ok := entry["disabled"].(bool); ok && d {
-						builtinOff[strings.ToLower(name)] = true
-					}
+	mergeLayer := func(v any, scope string) {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return
+		}
+		for name, raw := range m {
+			k := strings.ToLower(name)
+			servers[k] = scope
+			off := false
+			if entry, ok := raw.(map[string]any); ok {
+				if d, ok := entry["disabled"].(bool); ok && d {
+					off = true
 				}
 			}
+			builtinOff[k] = off
 		}
-		if v, ok := doc["enableAllProjectMcpServers"].(bool); ok && v {
-			allProject = true
+	}
+	applySettings := func(s map[string]any) {
+		if s == nil {
+			return
 		}
+		if v, ok := s["enableAllProjectMcpServers"].(bool); ok {
+			allProject = v
+		}
+		for k := range strSet(s["enabledMcpjsonServers"]) {
+			projectAllowed[k] = true
+			delete(projectDenied, k)
+		}
+		for k := range strSet(s["disabledMcpjsonServers"]) {
+			projectDenied[k] = true
+			delete(projectAllowed, k)
+		}
+	}
+
+	if doc != nil {
+		mergeLayer(doc["mcpServers"], "user")
+		applySettings(doc)
+	}
+	// Apply Claude settings layers: user settings -> project settings -> local settings -> projects[dir].
+	applySettings(readJSONC(filepath.Join(home, ".claude", "settings.json")))
+	applySettings(readJSONC(filepath.Join(dir, ".claude", "settings.json")))
+	applySettings(readJSONC(filepath.Join(dir, ".claude", "settings.local.json")))
+
+	if pdoc := readJSONC(filepath.Join(dir, ".mcp.json")); pdoc != nil {
+		mergeLayer(pdoc["mcpServers"], "project")
 	}
 	if local != nil {
 		localDisabled = strSet(local["disabledMcpServers"])
-		projectDenied = strSet(local["disabledMcpjsonServers"])
-		projectAllowed = strSet(local["enabledMcpjsonServers"])
-		if v, ok := local["enableAllProjectMcpServers"].(bool); ok && v {
-			allProject = true
-		}
-		addServers(servers, local["mcpServers"], "local")
-	}
-	if pdoc := readJSONC(filepath.Join(dir, ".mcp.json")); pdoc != nil {
-		addServers(servers, pdoc["mcpServers"], "project")
+		applySettings(local)
+		mergeLayer(local["mcpServers"], "local")
 	}
 
 	for name, scope := range servers {
@@ -614,7 +651,7 @@ func countAntigravity(home string) (enabled, total int) {
 
 func opencodeConfigDir(home string) string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "opencode")
+		return filepath.Join(pathx.Native(xdg), "opencode")
 	}
 	return filepath.Join(home, ".config", "opencode")
 }

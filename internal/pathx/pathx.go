@@ -7,6 +7,7 @@ package pathx
 import (
 	"flag"
 	"os"
+	"runtime"
 	"strings"
 )
 
@@ -23,8 +24,16 @@ func IsTestBinary(exe string) bool {
 	return strings.HasSuffix(lower, ".test") || strings.HasSuffix(lower, ".test.exe")
 }
 
-// Native 把常见的 POSIX 路径映射成 Windows 原生路径;已是原生形式则原样返回。
+// Native 把常见的 POSIX/MSYS 路径映射成 Windows 原生路径;
+// 非 Windows 平台直接原样返回，避免改写 Unix 下合法的 /tmp 或单字母顶层目录。
 func Native(p string) string {
+	if runtime.GOOS != "windows" {
+		return p
+	}
+	return nativeWindows(p)
+}
+
+func nativeWindows(p string) string {
 	if p == "" || !strings.HasPrefix(p, "/") {
 		return p
 	}

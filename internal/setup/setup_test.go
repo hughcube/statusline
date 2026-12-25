@@ -233,3 +233,69 @@ func TestInitPreservesStringsWithCommasHTMLAndQuotesSpacedBin(t *testing.T) {
 		t.Fatalf("spaced --bin not quoted: %q", sl)
 	}
 }
+
+func TestUninstallPreservesForeignHooksAndSidebar(t *testing.T) {
+	home := t.TempDir()
+	xdg := filepath.Join(home, "xdg")
+
+	// Foreign statusLine in claude must never be removed by --uninstall.
+	clPath := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(clPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(clPath, []byte(`{"statusLine":{"type":"command","command":"~/my-custom-bar.sh"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Run("claude", Options{HomeDir: home, Uninstall: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].Action != "unchanged" {
+		t.Fatalf("foreign statusLine must not be removed: %+v", res[0])
+	}
+	doc := readJSONMap(t, clPath)
+	if doc["statusLine"].(map[string]any)["command"] != "~/my-custom-bar.sh" {
+		t.Fatalf("foreign statusLine modified: %+v", doc)
+	}
+
+	// OpenCode without our plugin must not alter user's sidebar: hide.
+	ocPath := filepath.Join(xdg, "opencode", "cli.json")
+	if err := os.MkdirAll(filepath.Dir(ocPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ocPath, []byte(`{"session":{"sidebar":"hide"},"plugins":["other"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ocRes, err := Run("opencode", Options{HomeDir: home, XDGConfigHome: xdg, Uninstall: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ocRes[0].Action != "unchanged" {
+		t.Fatalf("opencode without our plugin must be unchanged: %+v", ocRes[0])
+	}
+	ocDoc := readJSONMap(t, ocPath)
+	if ocDoc["session"].(map[string]any)["sidebar"] != "hide" {
+		t.Fatalf("user sidebar preference altered: %+v", ocDoc)
+	}
+
+	// Custom --bin without "statusline" in its name must still uninstall cleanly,
+	// while a foreign spaced path containing "bar" must not be removed.
+	cbPath := filepath.Join(home, ".codebuddy", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(cbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cbPath, []byte(`{"statusLine":{"type":"command","command":"\"C:\\Users\\statusline\\my bar tools\\custom.exe\" --run"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cbRes, err := Run("codebuddy", Options{HomeDir: home, Uninstall: true})
+	if err != nil || cbRes[0].Action != "unchanged" {
+		t.Fatalf("foreign spaced command containing bar was misclassified: res=%+v err=%v", cbRes, err)
+	}
+	if _, err := Run("claude", Options{HomeDir: home, BinCommand: "~/.agents/mybar"}); err != nil {
+		t.Fatal(err)
+	}
+	clUn, err := Run("claude", Options{HomeDir: home, BinCommand: "~/.agents/mybar", Uninstall: true})
+	if err != nil || clUn[0].Action != "removed" {
+		t.Fatalf("custom --bin uninstall failed: res=%+v err=%v", clUn, err)
+	}
+}

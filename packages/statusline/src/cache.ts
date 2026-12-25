@@ -88,10 +88,13 @@ export function readAntigravityObservation(
       }
     }
     if (!h5 && !w7) return
+    const used5 = calcUsed(h5?.remaining_fraction)
+    const used7 = calcUsed(w7?.remaining_fraction)
+    if (used5 < 0 && used7 < 0) return
     quotas.push({
       label,
-      used5: calcUsed(h5?.remaining_fraction),
-      used7: calcUsed(w7?.remaining_fraction),
+      used5,
+      used7,
       reset5Ms: parseReset(h5),
       reset7Ms: parseReset(w7),
     })
@@ -109,6 +112,9 @@ export function locateGitRoot(dir: string): string {
   if (!dir) return ""
   const normalized = nativePath(dir)
   let cur = (isAbsolute(normalized) ? normalized : resolve(normalized)).replaceAll("\\", "/")
+  while (cur.length > 1 && cur.endsWith("/") && !(cur.length === 3 && cur[1] === ":")) {
+    cur = cur.slice(0, -1)
+  }
   while (cur && cur !== "/" && !(cur.length === 2 && cur[1] === ":")) {
     if (existsSync(`${cur}/.git`)) return cur
     const idx = cur.lastIndexOf("/")
@@ -215,16 +221,14 @@ export async function probeGitStats(dir: string): Promise<RenderGit | null> {
   let add = 0
   let del = 0
   if (dirty > 0) {
-    const diffOut = await execGit(root, ["diff", "--numstat", "HEAD"])
+    const diffOut = await execGit(root, ["diff", "HEAD", "--shortstat"])
     if (diffOut) {
-      for (const line of diffOut.split(/\r?\n/)) {
-        const parts = line.split("\t")
-        if (parts.length >= 2) {
-          const a = Number.parseInt(parts[0], 10)
-          const d = Number.parseInt(parts[1], 10)
-          if (!Number.isNaN(a)) add += a
-          if (!Number.isNaN(d)) del += d
-        }
+      const fields = diffOut.trim().split(/\s+/)
+      for (let i = 1; i < fields.length; i++) {
+        const prev = Number.parseInt(fields[i - 1].replaceAll(",", ""), 10)
+        if (Number.isNaN(prev)) continue
+        if (fields[i].startsWith("insertion")) add = prev
+        else if (fields[i].startsWith("deletion")) del = prev
       }
     }
   }

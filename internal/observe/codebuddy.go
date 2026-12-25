@@ -265,27 +265,28 @@ func extractQuotaWindow(p *agent.Payload, name string, now time.Time) *QuotaWind
 	w := &QuotaWindow{UsedPercent: sanePercent(used)}
 	// resets_at is documented as unix seconds, but a host that switches to an
 	// RFC3339 string must not silently lose the reset time: try the epoch form,
-	// then the string form, then the relative form.
+	// then the string form, then the relative form. Validate directly on time.Time
+	// so a millisecond epoch (year 57820, which fails 4-digit RFC3339 re-parsing)
+	// or a far-future timestamp is reliably dropped.
+	var ts time.Time
+	hasTS := false
 	if reset := p.Int("rate_limits", name, "resets_at"); reset > 0 {
-		w.ResetsAt = time.Unix(reset, 0).UTC().Format(time.RFC3339)
-		return w
-	}
-	if raw := strings.TrimSpace(p.Str("rate_limits", name, "resets_at")); raw != "" {
-		if ts, err := time.Parse(time.RFC3339, raw); err == nil {
-			w.ResetsAt = ts.UTC().Format(time.RFC3339)
-			return w
+		ts = time.Unix(reset, 0).UTC()
+		hasTS = true
+	} else if raw := strings.TrimSpace(p.Str("rate_limits", name, "resets_at")); raw != "" {
+		if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
+			ts = parsed.UTC()
+			hasTS = true
 		}
-	}
-	if sec := p.Int("rate_limits", name, "resets_in_seconds"); sec > 0 {
-		w.ResetsAt = now.UTC().Add(time.Duration(sec) * time.Second).Format(time.RFC3339)
+	} else if sec := p.Int("rate_limits", name, "resets_in_seconds"); sec > 0 && sec <= 366*24*60*60 {
+		ts = now.UTC().Add(time.Duration(sec) * time.Second)
+		hasTS = true
 	}
 	// A millisecond timestamp read as seconds lands in the year 50000; publish
 	// nothing rather than a reset time no window can ever reach.
-	if w.ResetsAt != "" {
-		if ts, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil {
-			if ts.After(now.AddDate(1, 0, 0)) || ts.Before(now.AddDate(-1, 0, 0)) {
-				w.ResetsAt = ""
-			}
+	if hasTS {
+		if ts.Year() >= 2000 && ts.Year() <= 9999 && !ts.After(now.UTC().AddDate(1, 0, 0)) {
+			w.ResetsAt = ts.Format(time.RFC3339)
 		}
 	}
 	return w

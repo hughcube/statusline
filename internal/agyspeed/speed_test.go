@@ -410,10 +410,10 @@ func TestSustainedMedianDampensSingleSpike(t *testing.T) {
 	// 5 sustained generations plus a 534 t/s tool-call burst at the end:
 	// median of [220, 235, 240, 305, 534] = 240 t/s.
 	pages := buildSQLiteDB(4096, []testRow{
-		{rowid: 1, payload: buildGenRecord(encodeGenBlob(2200, 10, 0, 10, 0, 0, 0))},      // 220 t/s
-		{rowid: 2, payload: buildGenRecord(encodeGenBlob(2350, 10, 0, 10, 0, 0, 0))},      // 235 t/s
-		{rowid: 3, payload: buildGenRecord(encodeGenBlob(2400, 10, 0, 10, 0, 0, 0))},      // 240 t/s
-		{rowid: 4, payload: buildGenRecord(encodeGenBlob(3050, 10, 0, 10, 0, 0, 0))},      // 305 t/s
+		{rowid: 1, payload: buildGenRecord(encodeGenBlob(2200, 10, 0, 10, 0, 0, 0))},          // 220 t/s
+		{rowid: 2, payload: buildGenRecord(encodeGenBlob(2350, 10, 0, 10, 0, 0, 0))},          // 235 t/s
+		{rowid: 3, payload: buildGenRecord(encodeGenBlob(2400, 10, 0, 10, 0, 0, 0))},          // 240 t/s
+		{rowid: 4, payload: buildGenRecord(encodeGenBlob(3050, 10, 0, 10, 0, 0, 0))},          // 305 t/s
 		{rowid: 5, payload: buildGenRecord(encodeGenBlob(1403, 32, 0, 2, 627_000_000, 0, 0))}, // 534 t/s spike
 	})
 	writeDBFile(t, filepath.Join(appData, "conversations", sid+".db"), pages)
