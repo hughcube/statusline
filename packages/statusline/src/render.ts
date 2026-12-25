@@ -19,6 +19,7 @@ export interface RenderFields {
   cacheRead?: number
   cacheCreate?: number
   ctxSize?: number
+  ctxUsed?: number | null
   usedPct?: number | null
   costUSD?: number
   speedTPS?: number
@@ -382,17 +383,29 @@ export function modelSeg(f: RenderFields): string {
 }
 
 function contextSegWithPct(f: RenderFields): [string, number] {
-  const ctx = (f.ctxSize ?? 0) > 0 ? Math.trunc(f.ctxSize!) : 1_048_576
-  let used = 0
-  let pct = 0
+  const ctx = Math.trunc(f.ctxSize ?? 0)
+  const hasCtxUsed = typeof f.ctxUsed === "number" && Number.isFinite(f.ctxUsed) && f.ctxUsed >= 0
   if (typeof f.usedPct === "number" && Number.isFinite(f.usedPct) && f.usedPct >= 0) {
     const hundredths = Math.trunc(f.usedPct * 100 + 0.5)
-    used = Math.trunc((hundredths * ctx + 5000) / 10000)
-    pct = Math.trunc((hundredths + 50) / 100)
-  } else {
-    used = Math.trunc(f.inTokens ?? 0) + Math.trunc(f.outTokens ?? 0)
-    pct = Math.trunc((used * 100 + Math.trunc(ctx / 2)) / ctx)
+    const pct = Math.trunc((hundredths + 50) / 100)
+    if (hasCtxUsed) {
+      return [`${fmtTokens(Math.trunc(f.ctxUsed!))}(${pct}%)`, pct]
+    }
+    if (ctx <= 0) {
+      if (pct === 0) return ["0.0K(0%)", 0]
+      return [`${pct}%`, pct]
+    }
+    const used = Math.trunc((hundredths * ctx + 5000) / 10000)
+    return [`${fmtTokens(used)}(${pct}%)`, pct]
   }
+  const used = hasCtxUsed
+    ? Math.trunc(f.ctxUsed!)
+    : Math.trunc(f.inTokens ?? 0) + Math.trunc(f.outTokens ?? 0)
+  if (ctx <= 0) {
+    if (used === 0) return ["0.0K(0%)", 0]
+    return [fmtTokens(used), 0]
+  }
+  const pct = Math.trunc((used * 100 + Math.trunc(ctx / 2)) / ctx)
   return [`${fmtTokens(used)}(${pct}%)`, pct]
 }
 

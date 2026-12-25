@@ -25,6 +25,10 @@ import (
 // oracle is retired.
 var knownDivergences = map[string]string{
 	"p_wt/80":    "legacy drew 77 columns into a 76 column container",
+	"p_agy/80":   "legacy added total_output_tokens into context usage; renderer now uses active total_input_tokens + host used_percentage",
+	"p_agy/120":  "legacy added total_output_tokens into context usage; renderer now uses active total_input_tokens + host used_percentage",
+	"p_agy/157":  "legacy added total_output_tokens into context usage; renderer now uses active total_input_tokens + host used_percentage",
+	"p_agy/200":  "legacy added total_output_tokens into context usage; renderer now uses active total_input_tokens + host used_percentage",
 	"p_agy4/80":  "legacy prints G4 where the renderer prints Argon (renamed in v1.3.13)",
 	"p_agy4/120": "legacy prints G4 where the renderer prints Argon (renamed in v1.3.13)",
 	"p_agy4/157": "legacy prints G4 where the renderer prints Argon (renamed in v1.3.13)",

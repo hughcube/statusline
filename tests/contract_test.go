@@ -313,3 +313,31 @@ func TestContractOpenCode(t *testing.T) {
 		t.Errorf("opencode right edge = %d, want 140", got)
 	}
 }
+
+func TestContractAntigravityCeilingAnd512K(t *testing.T) {
+	// Real v1.5.29 capture: total_input_tokens=103688, total_output_tokens=94447,
+	// used_percentage=9.888%. Must not add cumulative total_output_tokens.
+	out := renderBar(t, `{"product":"antigravity","workspace":{"current_dir":"C:/fixture/project"},"model":{"display_name":"Gemini 4 Neon (High)"},"version":"1.5.29","context_window":{"total_input_tokens":103688,"total_output_tokens":94447,"context_window_size":1048576,"used_percentage":9.888458251953125,"current_usage":{"input_tokens":22546,"output_tokens":872,"cache_read_input_tokens":76080}},"terminal_width":160}`, 160)
+	assertParts(t, out, "103.6K(10%)", "In:103.6K Out:94.4K Cache:76.0K")
+	assertNotParts(t, out, "198.1K(19%)")
+
+	// v1.6.4 Gemini Neon (512K compaction ceiling while raw context_window_size may be 1M):
+	// must show real active tokens (314.0K) paired with host used_percentage (61%).
+	out = renderBar(t, `{"product":"antigravity","workspace":{"current_dir":"C:/fixture/project"},"model":{"id":"gemini-4-neon-high","display_name":"Gemini Neon (High)","effort":"high"},"version":"1.6.4","context_window":{"total_input_tokens":314000,"total_output_tokens":90000,"context_window_size":1048576,"used_percentage":61.3,"remaining_percentage":38.7},"terminal_width":160}`, 160)
+	assertParts(t, out, "314.0K(61%)")
+	assertNotParts(t, out, "642.8K", "404.0K")
+
+	// Gemini Neon reporting 512K context_window_size directly.
+	out = renderBar(t, `{"product":"antigravity","workspace":{"current_dir":"C:/fixture/project"},"model":{"id":"gemini-4-neon-high","display_name":"Gemini Neon (High)","effort":"high"},"version":"1.6.4","context_window":{"total_input_tokens":314000,"total_output_tokens":90000,"context_window_size":524288,"used_percentage":61.3},"terminal_width":160}`, 160)
+	assertParts(t, out, "314.0K(61%)", "Gemini Neon 524.2K high")
+
+	// Unknown context_window_size (0) with used_percentage still renders cleanly.
+	out = renderBar(t, `{"product":"antigravity","workspace":{"current_dir":"C:/fixture/project"},"model":{"display_name":"Gemini Neon (High)"},"version":"1.6.4","context_window":{"total_input_tokens":314000,"total_output_tokens":90000,"context_window_size":0,"used_percentage":61.3},"terminal_width":160}`, 160)
+	assertParts(t, out, "314.0K(61%)")
+}
+
+func TestContractClaudeUsedPercentage(t *testing.T) {
+	out := renderBar(t, `{"workspace":{"current_dir":"C:/fixture/project"},"model":{"display_name":"Opus"},"version":"2.2.0","context_window":{"total_input_tokens":950000,"total_output_tokens":45000,"context_window_size":200000,"used_percentage":42.5,"current_usage":{"input_tokens":5000,"cache_read_input_tokens":78000,"cache_creation_input_tokens":2000}}}`, 140)
+	assertParts(t, out, "85.0K(43%)", "Opus 200.0K")
+	assertNotParts(t, out, "995.0K")
+}

@@ -72,6 +72,18 @@ func (Claude) Parse(p *Payload) *Fields {
 		f.CacheCreate = p.Int("context_window", "cache_creation_input_tokens")
 	}
 	f.CtxSize = p.Int("context_window", "context_window_size")
+	if v, ok := p.Float("context_window", "used_percentage"); ok && v >= 0 {
+		f.UsedPct = &v
+		cuIn := p.Int("context_window", "current_usage", "input_tokens") +
+			p.Int("context_window", "current_usage", "cache_read_input_tokens") +
+			p.Int("context_window", "current_usage", "cache_creation_input_tokens")
+		if cuIn > 0 {
+			f.CtxUsed = &cuIn
+		} else if v == 0 {
+			var zero int64
+			f.CtxUsed = &zero
+		}
+	}
 
 	f.Effort = p.Str("effort", "level")
 	if f.Effort == "" {

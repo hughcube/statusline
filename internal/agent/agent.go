@@ -38,7 +38,8 @@ type Fields struct {
 	CacheRead   int64
 	CacheCreate int64
 	CtxSize     int64
-	UsedPct     *float64 // window usage computed by CodeBuddy itself
+	CtxUsed     *int64   // actual active context tokens when distinct from In+Out or UsedPct*CtxSize
+	UsedPct     *float64 // window usage percentage reported by the host itself
 
 	CostUSD  float64
 	SpeedTPS float64
