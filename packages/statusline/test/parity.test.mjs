@@ -308,4 +308,35 @@ test("Go <-> TS exact parity: Antigravity 512K ceiling and unknown context_windo
     { homeDir: FIXED_HOME, haikitAccount: "" },
   )
   assert.match(tsUnknown.line1Right, /^61% \| /)
+
+  // Unknown context_window_size (0) with 0 < usedPct < 0.5 prints "0%" (no fake 0.0K).
+  const tsTinyPct = buildLayout(
+    { dir: "C:/Users/fixture/work/statusline", model: "Gemini Neon (High)", ctxSize: 0, usedPct: 0.4 },
+    120,
+    {},
+    {},
+    { homeDir: FIXED_HOME, haikitAccount: "" },
+  )
+  assert.match(tsTinyPct.line1Right, /^0% \| /)
+
+  // Single rounding when ctxUsed is explicit (59.496% -> 59%, not 60%).
+  const tsSingleRound = buildLayout(
+    { dir: "C:/Users/fixture/work/statusline", model: "Gemini Neon (High)", ctxSize: 1_000_000, ctxUsed: 314_000, usedPct: 59.496 },
+    120,
+    {},
+    {},
+    { homeDir: FIXED_HOME, haikitAccount: "" },
+  )
+  assert.match(tsSingleRound.line1Right, /^314\.0K\(59%\) \| /)
+
+  // NaN / negative tokens never print "NaN%" or "-1.-5K".
+  const tsBadNums = buildLayout(
+    { dir: "C:/Users/fixture/work/statusline", model: "M", ctxSize: 100_000, inTokens: Number.NaN, outTokens: -1500, costUSD: Number.POSITIVE_INFINITY },
+    120,
+    {},
+    {},
+    { homeDir: FIXED_HOME, haikitAccount: "" },
+  )
+  assert.doesNotMatch(tsBadNums.line1Right, /NaN|Infinity|-/)
+  assert.match(tsBadNums.line1Right, /^0\.0K\(0%\) \| In:0\.0K Out:0\.0K/)
 })

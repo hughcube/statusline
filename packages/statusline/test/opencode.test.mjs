@@ -337,4 +337,23 @@ test("buildLayout and snapshot guard non-finite numbers and normalize seconds re
   })
   assert.equal(fields.model, "deepseek")
   assert.equal(fields.speedTPS, 100)
+
+  // Unknown model catalog (contextLimit == 0) passes active turn ctxUsed instead
+  // of letting buildLayout fall back to cumulative sessionTokens.
+  const { fields: unknownModelFields } = collectOpenCodeFields({
+    directory: "C:/repo",
+    nowTs: 100_000,
+    selectedModel: { providerID: "custom", id: "unlisted-model" },
+    sessionTokens: { input: 500_000, cache: { read: 2_000_000 }, output: 100_000 },
+    messages: [
+      {
+        type: "assistant",
+        tokens: { input: 10_000, cache: { read: 30_000 }, output: 5_000 },
+        time: { created: 90_000, completed: 95_000 },
+      },
+    ],
+  })
+  assert.equal(unknownModelFields.ctxUsed, 45_000)
+  const unknownLayout = buildLayout(unknownModelFields, 140)
+  assert.match(unknownLayout.line1Right, /^45\.0K \| /)
 })

@@ -395,6 +395,7 @@ export function collectOpenCodeFields(snap: OpenCodeSnapshot): {
     cacheRead,
     cacheCreate,
     ctxSize: contextLimit,
+    ctxUsed: contextLimit <= 0 && targetMsg ? contextUsed : null,
     usedPct,
     costUSD: typeof snap.costUSD === "number" && snap.costUSD > 0 ? snap.costUSD : 0,
     speedTPS: Number.isFinite(speedTPS) && speedTPS >= 0.05 && speedTPS <= 2000 ? speedTPS : 0,

@@ -177,6 +177,24 @@ func TestBuildTreeEdgeCases(t *testing.T) {
 			t.Fatalf("row1 justify left-only = %v, want start", row1["props"])
 		}
 	})
+
+	t.Run("fractional used_percentage parses and rounds cleanly", func(t *testing.T) {
+		raw := []byte(`{
+			"thread":{
+				"workspace":{"cwd":"C:/Users/tester/proj"},
+				"usage":{
+					"context":{"context_window_size":200000,"used_tokens":85200,"used_percentage":42.6}
+				}
+			}
+		}`)
+		out, err := BuildTree(raw, t.TempDir())
+		if err != nil {
+			t.Fatalf("BuildTree failed on fractional used_percentage: %v", err)
+		}
+		if !strings.Contains(string(out), "85.2K(43%)") {
+			t.Fatalf("expected 85.2K(43%%), got %s", out)
+		}
+	})
 }
 
 func TestBuildTreeLine2IncludesBillingMCPQuotasAndDedupsProvider(t *testing.T) {

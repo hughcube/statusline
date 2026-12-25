@@ -9,6 +9,7 @@ package agent
 
 import (
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -139,16 +140,22 @@ func (p *Payload) IntAny(paths ...[]string) int64 {
 	return 0
 }
 
-// Float returns a float value and whether it was present.
+// Float returns a finite float value and whether it was present.
 func (p *Payload) Float(path ...string) (float64, bool) {
 	switch v := p.Get(path...).(type) {
 	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
 		return v, true
 	case int64:
 		return float64(v), true
 	case string:
 		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
-		return f, err == nil
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	}
 	return 0, false
 }

@@ -1,6 +1,7 @@
 package render
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -112,5 +113,38 @@ func TestContextSegHandlesCeilingAndUnknownWindow(t *testing.T) {
 	seg, pct = contextSegWithPct(&agent.Fields{CtxSize: 0})
 	if seg != "0.0K(0%)" || pct != 0 {
 		t.Fatalf("unknown ctx zero state = (%q, %d), want (\"0.0K(0%%)\", 0)", seg, pct)
+	}
+
+	// Unknown CtxSize (0) with 0 < UsedPct < 0.5 outputs "0%" (never fabricates "0.0K(0%)").
+	pct04 := 0.4
+	seg, pct = contextSegWithPct(&agent.Fields{CtxSize: 0, UsedPct: &pct04})
+	if seg != "0%" || pct != 0 {
+		t.Fatalf("unknown ctx UsedPct=0.4 = (%q, %d), want (\"0%%\", 0)", seg, pct)
+	}
+
+	// Explicit CtxUsed avoids double-rounding (59.496% rounds once to 59%, not 60%).
+	pct59496 := 59.496
+	seg, pct = contextSegWithPct(&agent.Fields{CtxSize: 1000000, CtxUsed: &used314k, UsedPct: &pct59496})
+	if seg != "314.0K(59%)" || pct != 59 {
+		t.Fatalf("single rounding with CtxUsed = (%q, %d), want (\"314.0K(59%%)\", 59)", seg, pct)
+	}
+
+	// Non-finite UsedPct (+Inf / NaN) and negative tokens never overflow or print "-1.-5K".
+	posInf := math.Inf(1)
+	nanVal := math.NaN()
+	for _, bad := range []*float64{&posInf, &nanVal} {
+		seg, pct = contextSegWithPct(&agent.Fields{CtxSize: 1000000, InTokens: 1000, UsedPct: bad})
+		if seg != "1.0K(0%)" || pct != 0 {
+			t.Fatalf("non-finite UsedPct = (%q, %d), want (\"1.0K(0%%)\", 0)", seg, pct)
+		}
+	}
+	if got := FmtTokens(-1500); got != "0.0K" {
+		t.Fatalf("FmtTokens(-1500) = %q, want \"0.0K\"", got)
+	}
+	if s := perfSegAt(&agent.Fields{InTokens: -100, OutTokens: -200, CostUSD: posInf}, 0); s != "In:0.0K Out:0.0K" {
+		t.Fatalf("perfSegAt non-finite/negative = %q", s)
+	}
+	if s := perfTailSeg(&agent.Fields{SpeedTPS: posInf}, 0); s != "" {
+		t.Fatalf("perfTailSeg(+Inf) = %q, want empty", s)
 	}
 }

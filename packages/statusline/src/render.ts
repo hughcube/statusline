@@ -181,7 +181,7 @@ export function oneLine(s: string): string {
 }
 
 export function fmtTokens(n: number): string {
-  const v = Math.trunc(n || 0)
+  const v = Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0
   if (v >= 1_000_000) {
     return `${Math.trunc(v / 1_000_000)}.${Math.trunc((v % 1_000_000) / 100_000)}M`
   }
@@ -382,25 +382,34 @@ export function modelSeg(f: RenderFields): string {
   return oneLine(seg)
 }
 
+const MAX_SAFE_PCT = 1_000_000
+
+function nonNegInt(n: number | undefined | null): number {
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0
+}
+
 function contextSegWithPct(f: RenderFields): [string, number] {
-  const ctx = Math.trunc(f.ctxSize ?? 0)
+  const ctx = nonNegInt(f.ctxSize)
   const hasCtxUsed = typeof f.ctxUsed === "number" && Number.isFinite(f.ctxUsed) && f.ctxUsed >= 0
   if (typeof f.usedPct === "number" && Number.isFinite(f.usedPct) && f.usedPct >= 0) {
-    const hundredths = Math.trunc(f.usedPct * 100 + 0.5)
-    const pct = Math.trunc((hundredths + 50) / 100)
+    const pctVal = Math.min(f.usedPct, MAX_SAFE_PCT)
     if (hasCtxUsed) {
+      const pct = Math.round(pctVal)
       return [`${fmtTokens(Math.trunc(f.ctxUsed!))}(${pct}%)`, pct]
     }
     if (ctx <= 0) {
-      if (pct === 0) return ["0.0K(0%)", 0]
+      if (pctVal === 0) return ["0.0K(0%)", 0]
+      const pct = Math.round(pctVal)
       return [`${pct}%`, pct]
     }
+    const hundredths = Math.trunc(pctVal * 100 + 0.5)
+    const pct = Math.trunc((hundredths + 50) / 100)
     const used = Math.trunc((hundredths * ctx + 5000) / 10000)
     return [`${fmtTokens(used)}(${pct}%)`, pct]
   }
   const used = hasCtxUsed
     ? Math.trunc(f.ctxUsed!)
-    : Math.trunc(f.inTokens ?? 0) + Math.trunc(f.outTokens ?? 0)
+    : nonNegInt(f.inTokens) + nonNegInt(f.outTokens)
   if (ctx <= 0) {
     if (used === 0) return ["0.0K(0%)", 0]
     return [fmtTokens(used), 0]
@@ -417,12 +426,12 @@ function perfSegAt(f: RenderFields, lvl: number): string {
   if (lvl <= 4 && (f.cacheCreate ?? 0) > 0) {
     parts[0] += ` CacheWrite:${fmtTokens(f.cacheCreate!)}`
   }
-  if (lvl <= 3 && (f.costUSD ?? 0) > 0) {
-    const cn = f.costUSD!.toFixed(2)
+  if (lvl <= 3 && typeof f.costUSD === "number" && Number.isFinite(f.costUSD) && f.costUSD > 0) {
+    const cn = f.costUSD.toFixed(2)
     if (cn !== "0.00") parts.push(`$${cn}`)
   }
-  if (lvl <= 1 && (f.durMS ?? 0) > 0) {
-    parts.push(fmtDuration(f.durMS!))
+  if (lvl <= 1 && typeof f.durMS === "number" && Number.isFinite(f.durMS) && f.durMS > 0) {
+    parts.push(fmtDuration(f.durMS))
   }
   return parts.join(" ")
 }

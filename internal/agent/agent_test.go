@@ -244,6 +244,71 @@ func TestClaudeContextUsedPctUsesCurrentUsage(t *testing.T) {
 	if f.CtxUsed == nil || *f.CtxUsed != 85000 {
 		t.Fatalf("CtxUsed = %v, want 85000", f.CtxUsed)
 	}
+
+	// Missing used_percentage with complete current_usage (input_tokens > 0) still
+	// avoids falling back to cumulative total_input_tokens + total_output_tokens.
+	payloadNoPct := []byte(`{
+		"workspace": {"current_dir": "/path/to/project"},
+		"model": {"display_name": "Claude Opus 5.5"},
+		"context_window": {
+			"total_input_tokens": 950000,
+			"total_output_tokens": 45000,
+			"context_window_size": 200000,
+			"used_percentage": null,
+			"current_usage": {
+				"input_tokens": 5000,
+				"cache_read_input_tokens": 78000,
+				"cache_creation_input_tokens": 2000
+			}
+		}
+	}`)
+	f2 := Claude{}.Parse(Parse(payloadNoPct))
+	if f2.UsedPct != nil {
+		t.Fatalf("UsedPct = %v, want nil", f2.UsedPct)
+	}
+	if f2.CtxUsed == nil || *f2.CtxUsed != 85000 {
+		t.Fatalf("CtxUsed fallback = %v, want 85000", f2.CtxUsed)
+	}
+}
+
+func TestCodeBuddyFallbackIncludesPromptCacheAndRejectsNonFinite(t *testing.T) {
+	// Missing used_percentage on a cached turn must include cache_read tokens.
+	raw := []byte(`{
+		"hook_event_name": "Status",
+		"session_id": "cb-1",
+		"workspace": {"current_dir": "/repo"},
+		"model": {"display_name": "Deepseek-V4-Flash"},
+		"context_window": {
+			"total_input_tokens": 6092151,
+			"total_output_tokens": 63389,
+			"context_window_size": 1000000,
+			"used_percentage": null,
+			"current_usage": {
+				"input_tokens": 1650,
+				"output_tokens": 1766,
+				"cache_read_input_tokens": 130816,
+				"cache_creation_input_tokens": 0
+			}
+		}
+	}`)
+	f := CodeBuddy{}.Parse(Parse(raw))
+	if f.UsedPct != nil {
+		t.Fatalf("UsedPct = %v, want nil", f.UsedPct)
+	}
+	if f.CtxUsed == nil || *f.CtxUsed != 132466 {
+		t.Fatalf("CtxUsed = %v, want 132466", f.CtxUsed)
+	}
+
+	// Non-finite float strings ("NaN", "Inf", "+Inf", "-Inf") must be rejected by Payload.Float.
+	for _, bad := range []string{`"NaN"`, `"Inf"`, `"+Inf"`, `"-Inf"`, `"Infinity"`} {
+		p := Parse([]byte(`{"context_window":{"used_percentage":` + bad + `},"cost":{"total_cost_usd":` + bad + `}}`))
+		if v, ok := p.Float("context_window", "used_percentage"); ok {
+			t.Fatalf("Payload.Float accepted non-finite %s -> %v", bad, v)
+		}
+		if v, ok := p.Float("cost", "total_cost_usd"); ok {
+			t.Fatalf("Payload.Float accepted non-finite cost %s -> %v", bad, v)
+		}
+	}
 }
 
 func TestAntigravityNativeSpeedPayload(t *testing.T) {

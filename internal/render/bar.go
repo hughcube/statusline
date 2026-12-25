@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -193,26 +194,48 @@ func contextSeg(f *agent.Fields) string {
 	return s
 }
 
+const maxSafePct = 1e6
+
 func contextSegWithPct(f *agent.Fields) (string, int) {
-	if f.UsedPct != nil && *f.UsedPct >= 0 {
-		hundredths := int(*f.UsedPct*100 + 0.5)
-		pct := (hundredths + 50) / 100
+	if f.UsedPct != nil && !math.IsNaN(*f.UsedPct) && !math.IsInf(*f.UsedPct, 0) && *f.UsedPct >= 0 {
+		pctVal := *f.UsedPct
+		if pctVal > maxSafePct {
+			pctVal = maxSafePct
+		}
 		if f.CtxUsed != nil && *f.CtxUsed >= 0 {
+			pct := int(math.Round(pctVal))
 			return fmt.Sprintf("%s(%d%%)", FmtTokens(*f.CtxUsed), pct), pct
 		}
 		if f.CtxSize <= 0 {
-			if pct == 0 {
+			if pctVal == 0 {
 				return "0.0K(0%)", 0
 			}
+			pct := int(math.Round(pctVal))
 			return fmt.Sprintf("%d%%", pct), pct
 		}
 		// CodeBuddy/OpenCode 自带窗口占用:先量化到两位小数再反推 token,保证两个值自洽
-		used := int64((int64(hundredths)*f.CtxSize + 5000) / 10000)
+		hundredths := int64(pctVal*100 + 0.5)
+		pct := int((hundredths + 50) / 100)
+		var used int64
+		if hundredths > 0 && f.CtxSize > (math.MaxInt64-5000)/hundredths {
+			used = int64(math.Round(float64(hundredths) * float64(f.CtxSize) / 10000.0))
+		} else {
+			used = (hundredths*f.CtxSize + 5000) / 10000
+		}
 		return fmt.Sprintf("%s(%d%%)", FmtTokens(used), pct), pct
 	}
-	used := f.InTokens + f.OutTokens
+	var used int64
 	if f.CtxUsed != nil && *f.CtxUsed >= 0 {
 		used = *f.CtxUsed
+	} else {
+		inTok, outTok := f.InTokens, f.OutTokens
+		if inTok < 0 {
+			inTok = 0
+		}
+		if outTok < 0 {
+			outTok = 0
+		}
+		used = inTok + outTok
 	}
 	if f.CtxSize <= 0 {
 		if used == 0 {
@@ -220,7 +243,12 @@ func contextSegWithPct(f *agent.Fields) (string, int) {
 		}
 		return FmtTokens(used), 0
 	}
-	pct := int((used*100 + f.CtxSize/2) / f.CtxSize)
+	var pct int
+	if used > (math.MaxInt64-f.CtxSize/2)/100 {
+		pct = int(math.Round(float64(used) * 100.0 / float64(f.CtxSize)))
+	} else {
+		pct = int((used*100 + f.CtxSize/2) / f.CtxSize)
+	}
 	return fmt.Sprintf("%s(%d%%)", FmtTokens(used), pct), pct
 }
 
@@ -240,7 +268,7 @@ func perfSegAt(f *agent.Fields, lvl int) string {
 	if lvl <= 4 && f.CacheCreate > 0 {
 		parts[0] += " CacheWrite:" + FmtTokens(f.CacheCreate)
 	}
-	if lvl <= 3 && f.CostUSD > 0 {
+	if lvl <= 3 && !math.IsNaN(f.CostUSD) && !math.IsInf(f.CostUSD, 0) && f.CostUSD > 0 {
 		// Format first, then drop the value: a sub-cent cost must not render as
 		// "$0.00" (the legacy implementation did the same check after formatting).
 		if cn := fmt.Sprintf("%.2f", f.CostUSD); cn != "0.00" {
@@ -259,7 +287,7 @@ func perfSegAt(f *agent.Fields, lvl int) string {
 // level 3 together with the MCP count. The duration never appears here: a
 // session wall clock is usage, and usage stays on line 1.
 func perfTailSeg(f *agent.Fields, lvl int) string {
-	if lvl > 2 || f.SpeedTPS < 0.05 {
+	if lvl > 2 || math.IsNaN(f.SpeedTPS) || math.IsInf(f.SpeedTPS, 0) || f.SpeedTPS < 0.05 {
 		return ""
 	}
 	return fmt.Sprintf("%.1ft/s", f.SpeedTPS)
@@ -617,8 +645,11 @@ func quotaSeg(quotas []agent.Quota, lvl int) string {
 	return strings.Join(segs, " | ")
 }
 
-// FmtTokens formats token counts as 1.2K / 3.4M.
+// FmtTokens formats token counts as 1.2K / 3.4M. Negative counts clamp to 0.
 func FmtTokens(n int64) string {
+	if n < 0 {
+		n = 0
+	}
 	if n >= 1000000 {
 		return fmt.Sprintf("%d.%dM", n/1000000, (n%1000000)/100000)
 	}
