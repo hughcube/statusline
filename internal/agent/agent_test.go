@@ -169,6 +169,83 @@ func TestAntigravityCacheReadCurrentUsage(t *testing.T) {
 	}
 }
 
+func TestAntigravityContextUsedPctAndActiveTokens(t *testing.T) {
+	// v1.5.30+ / Gemini Neon 512K: used_percentage is aligned with the active
+	// auto-compaction ceiling (512K), while context_window_size may still report
+	// raw capacity (1M) or 512K. total_input_tokens is the active context size.
+	payload := []byte(`{
+		"product": "antigravity",
+		"session_id": "neon-512k",
+		"model": {"id": "gemini-4-neon-high", "display_name": "Gemini Neon (High)", "effort": "high"},
+		"context_window": {
+			"total_input_tokens": 314000,
+			"total_output_tokens": 94447,
+			"context_window_size": 1048576,
+			"used_percentage": 61.3,
+			"remaining_percentage": 38.7,
+			"current_usage": {
+				"input_tokens": 12000,
+				"output_tokens": 800,
+				"cache_read_input_tokens": 302000,
+				"cache_creation_input_tokens": 0
+			}
+		}
+	}`)
+	f := Antigravity{}.Parse(Parse(payload))
+	if f.UsedPct == nil || *f.UsedPct != 61.3 {
+		t.Fatalf("UsedPct = %v, want 61.3", f.UsedPct)
+	}
+	if f.CtxUsed == nil || *f.CtxUsed != 314000 {
+		t.Fatalf("CtxUsed = %v, want 314000", f.CtxUsed)
+	}
+
+	// When total_input_tokens is 0, fall back to current_usage input + cache tokens.
+	payloadCU := []byte(`{
+		"product": "antigravity",
+		"context_window": {
+			"context_window_size": 524288,
+			"used_percentage": 20.0,
+			"current_usage": {
+				"input_tokens": 4000,
+				"cache_read_input_tokens": 100000,
+				"cache_creation_input_tokens": 857
+			}
+		}
+	}`)
+	f2 := Antigravity{}.Parse(Parse(payloadCU))
+	if f2.UsedPct == nil || *f2.UsedPct != 20.0 {
+		t.Fatalf("UsedPct = %v, want 20.0", f2.UsedPct)
+	}
+	if f2.CtxUsed == nil || *f2.CtxUsed != 104857 {
+		t.Fatalf("CtxUsed = %v, want 104857", f2.CtxUsed)
+	}
+}
+
+func TestClaudeContextUsedPctUsesCurrentUsage(t *testing.T) {
+	payload := []byte(`{
+		"workspace": {"current_dir": "/path/to/project"},
+		"model": {"display_name": "Claude Opus 5.5"},
+		"context_window": {
+			"total_input_tokens": 950000,
+			"total_output_tokens": 45000,
+			"context_window_size": 200000,
+			"used_percentage": 42.5,
+			"current_usage": {
+				"input_tokens": 5000,
+				"cache_read_input_tokens": 78000,
+				"cache_creation_input_tokens": 2000
+			}
+		}
+	}`)
+	f := Claude{}.Parse(Parse(payload))
+	if f.UsedPct == nil || *f.UsedPct != 42.5 {
+		t.Fatalf("UsedPct = %v, want 42.5", f.UsedPct)
+	}
+	if f.CtxUsed == nil || *f.CtxUsed != 85000 {
+		t.Fatalf("CtxUsed = %v, want 85000", f.CtxUsed)
+	}
+}
+
 func TestAntigravityNativeSpeedPayload(t *testing.T) {
 	p1 := Parse([]byte(`{
 		"product": "antigravity",

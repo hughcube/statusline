@@ -194,21 +194,33 @@ func contextSeg(f *agent.Fields) string {
 }
 
 func contextSegWithPct(f *agent.Fields) (string, int) {
-	ctx := f.CtxSize
-	if ctx <= 0 {
-		ctx = 1048576
-	}
-	var used int64
-	var pct int
 	if f.UsedPct != nil && *f.UsedPct >= 0 {
-		// CodeBuddy/OpenCode 自带窗口占用:先量化到两位小数再反推 token,保证两个值自洽
 		hundredths := int(*f.UsedPct*100 + 0.5)
-		used = int64((int64(hundredths)*ctx + 5000) / 10000)
-		pct = (hundredths + 50) / 100
-	} else {
-		used = f.InTokens + f.OutTokens
-		pct = int((used*100 + ctx/2) / ctx)
+		pct := (hundredths + 50) / 100
+		if f.CtxUsed != nil && *f.CtxUsed >= 0 {
+			return fmt.Sprintf("%s(%d%%)", FmtTokens(*f.CtxUsed), pct), pct
+		}
+		if f.CtxSize <= 0 {
+			if pct == 0 {
+				return "0.0K(0%)", 0
+			}
+			return fmt.Sprintf("%d%%", pct), pct
+		}
+		// CodeBuddy/OpenCode 自带窗口占用:先量化到两位小数再反推 token,保证两个值自洽
+		used := int64((int64(hundredths)*f.CtxSize + 5000) / 10000)
+		return fmt.Sprintf("%s(%d%%)", FmtTokens(used), pct), pct
 	}
+	used := f.InTokens + f.OutTokens
+	if f.CtxUsed != nil && *f.CtxUsed >= 0 {
+		used = *f.CtxUsed
+	}
+	if f.CtxSize <= 0 {
+		if used == 0 {
+			return "0.0K(0%)", 0
+		}
+		return FmtTokens(used), 0
+	}
+	pct := int((used*100 + f.CtxSize/2) / f.CtxSize)
 	return fmt.Sprintf("%s(%d%%)", FmtTokens(used), pct), pct
 }
 

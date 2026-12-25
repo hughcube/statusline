@@ -248,3 +248,64 @@ test("Go <-> TS exact parity: HAIKIT_ACCOUNT_MULTIPLIER appends multiplier only 
   assert.equal(tsPro.line2, goPro.line2)
   assert.match(tsPro.line2, /6fengchao@gmail\.com\(Pro\)/)
 })
+
+test("Go <-> TS exact parity: Antigravity 512K ceiling and unknown context_window_size", () => {
+  const agyPayload = {
+    product: "antigravity",
+    workspace: { current_dir: "C:/Users/fixture/work/statusline" },
+    model: { id: "gemini-4-neon-high", display_name: "Gemini Neon (High)", effort: "high" },
+    version: "1.6.4",
+    context_window: {
+      context_window_size: 1_048_576,
+      total_input_tokens: 314_000,
+      total_output_tokens: 90_000,
+      used_percentage: 61.3,
+    },
+  }
+  const goRes = spawnSync(goBin, ["bar", "--agent", "antigravity", "--format", "json", "--width", "160"], {
+    input: JSON.stringify(agyPayload),
+    encoding: "utf8",
+    windowsHide: true,
+    env: {
+      ...process.env,
+      HOME: FIXED_HOME,
+      USERPROFILE: FIXED_HOME,
+      HAIKIT_ACCOUNT: "",
+      HAIKIT_ACCOUNT_MULTIPLIER: "",
+      STATUSLINE_TESTING: "1",
+      AI_CACHE_HOME: tempRoot,
+    },
+  })
+  assert.equal(goRes.status, 0, `go binary failed: ${goRes.stderr}`)
+  const goJSON = JSON.parse(goRes.stdout.trim())
+  const tsRes = buildLayout(
+    {
+      dir: "C:/Users/fixture/work/statusline",
+      model: "Gemini Neon (High)",
+      effort: "high",
+      version: "1.6.4",
+      ctxSize: 1_048_576,
+      ctxUsed: 314_000,
+      usedPct: 61.3,
+      inTokens: 314_000,
+      outTokens: 90_000,
+    },
+    160,
+    {},
+    {},
+    { homeDir: FIXED_HOME, haikitAccount: "" },
+  )
+  assert.equal(tsRes.line1Right, goJSON.line1.right)
+  assert.equal(tsRes.usedPct, goJSON.meta.used_pct)
+  assert.match(tsRes.line1Right, /^314\.0K\(61%\)/)
+
+  // Unknown context_window_size (0) with only usedPct must not fabricate 1M tokens.
+  const tsUnknown = buildLayout(
+    { dir: "C:/Users/fixture/work/statusline", model: "Gemini Neon (High)", ctxSize: 0, usedPct: 61.3 },
+    120,
+    {},
+    {},
+    { homeDir: FIXED_HOME, haikitAccount: "" },
+  )
+  assert.match(tsUnknown.line1Right, /^61% \| /)
+})

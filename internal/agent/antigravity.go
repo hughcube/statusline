@@ -70,6 +70,30 @@ func (Antigravity) Parse(p *Payload) *Fields {
 		f.CacheCreate = p.Int("context_window", "cache_creation_input_tokens")
 	}
 	f.CtxSize = p.Int("context_window", "context_window_size")
+	// Antigravity CLI reports used_percentage aligned with /context and the
+	// active auto-compaction ceiling (which may be lower than raw
+	// context_window_size, e.g. 512K for Neon/Helium or an explicit override).
+	// Keep total_input_tokens as CtxUsed so the displayed token count matches
+	// the real active context instead of adding cumulative output tokens or
+	// back-computing UsedPct * context_window_size.
+	if v, ok := p.Float("context_window", "used_percentage"); ok && v >= 0 {
+		f.UsedPct = &v
+		switch {
+		case f.InTokens > 0:
+			used := f.InTokens
+			f.CtxUsed = &used
+		default:
+			cuIn := p.Int("context_window", "current_usage", "input_tokens") +
+				p.Int("context_window", "current_usage", "cache_read_input_tokens") +
+				p.Int("context_window", "current_usage", "cache_creation_input_tokens")
+			if cuIn > 0 {
+				f.CtxUsed = &cuIn
+			} else if v == 0 {
+				var zero int64
+				f.CtxUsed = &zero
+			}
+		}
+	}
 
 	f.Effort = p.Str("effort", "level")
 	if f.Effort == "" {

@@ -61,3 +61,56 @@ func TestDecodeSpeedLeavesLine2WhenTheLineIsTight(t *testing.T) {
 		t.Errorf("below 0.05 nothing is drawn: %q", s)
 	}
 }
+
+func TestContextSegHandlesCeilingAndUnknownWindow(t *testing.T) {
+	pct61 := 61.3
+	used314k := int64(314000)
+
+	// Explicit CtxUsed + UsedPct: never back-computes UsedPct * CtxSize even
+	// when CtxSize (1M raw) differs from the auto-compaction ceiling (512K).
+	seg, pct := contextSegWithPct(&agent.Fields{
+		InTokens:  314000,
+		OutTokens: 90000,
+		CtxSize:   1048576,
+		CtxUsed:   &used314k,
+		UsedPct:   &pct61,
+	})
+	if seg != "314.0K(61%)" || pct != 61 {
+		t.Fatalf("ceiling mismatch case = (%q, %d), want (\"314.0K(61%%)\", 61)", seg, pct)
+	}
+
+	// Unknown CtxSize (0) with CtxUsed + UsedPct still shows both accurately.
+	seg, pct = contextSegWithPct(&agent.Fields{
+		CtxSize: 0,
+		CtxUsed: &used314k,
+		UsedPct: &pct61,
+	})
+	if seg != "314.0K(61%)" || pct != 61 {
+		t.Fatalf("unknown ctx with CtxUsed = (%q, %d), want (\"314.0K(61%%)\", 61)", seg, pct)
+	}
+
+	// Unknown CtxSize (0) with UsedPct only: never fabricates a 1M token count.
+	seg, pct = contextSegWithPct(&agent.Fields{
+		CtxSize: 0,
+		UsedPct: &pct61,
+	})
+	if seg != "61%" || pct != 61 {
+		t.Fatalf("unknown ctx with UsedPct only = (%q, %d), want (\"61%%\", 61)", seg, pct)
+	}
+
+	// Unknown CtxSize (0) without UsedPct and non-zero tokens: never fabricates a 1M percentage.
+	seg, pct = contextSegWithPct(&agent.Fields{
+		InTokens:  314000,
+		OutTokens: 0,
+		CtxSize:   0,
+	})
+	if seg != "314.0K" || pct != 0 {
+		t.Fatalf("unknown ctx with tokens only = (%q, %d), want (\"314.0K\", 0)", seg, pct)
+	}
+
+	// Unknown CtxSize (0) with zero tokens keeps 0.0K(0%).
+	seg, pct = contextSegWithPct(&agent.Fields{CtxSize: 0})
+	if seg != "0.0K(0%)" || pct != 0 {
+		t.Fatalf("unknown ctx zero state = (%q, %d), want (\"0.0K(0%%)\", 0)", seg, pct)
+	}
+}
