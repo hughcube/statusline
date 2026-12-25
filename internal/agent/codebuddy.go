@@ -61,8 +61,18 @@ func (CodeBuddy) Parse(p *Payload) *Fields {
 		f.CacheCreate = p.Int("context_window", "cache_creation_input_tokens")
 	}
 	f.CtxSize = p.Int("context_window", "context_window_size")
-	if v, ok := p.Float("context_window", "used_percentage"); ok {
+	if v, ok := p.Float("context_window", "used_percentage"); ok && v >= 0 {
 		f.UsedPct = &v
+	} else {
+		// When used_percentage is absent/null on a cached turn, current_usage.input_tokens
+		// only carries the uncached delta; include prompt cache tokens so active window
+		// usage does not collapse to near zero.
+		cuCache := p.Int("context_window", "current_usage", "cache_read_input_tokens") +
+			p.Int("context_window", "current_usage", "cache_creation_input_tokens")
+		if cuCache > 0 {
+			used := p.Int("context_window", "current_usage", "input_tokens") + cuCache
+			f.CtxUsed = &used
+		}
 	}
 
 	f.CostUSD, _ = p.Float("cost", "total_cost_usd")

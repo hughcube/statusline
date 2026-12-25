@@ -340,4 +340,14 @@ func TestContractClaudeUsedPercentage(t *testing.T) {
 	out := renderBar(t, `{"workspace":{"current_dir":"C:/fixture/project"},"model":{"display_name":"Opus"},"version":"2.2.0","context_window":{"total_input_tokens":950000,"total_output_tokens":45000,"context_window_size":200000,"used_percentage":42.5,"current_usage":{"input_tokens":5000,"cache_read_input_tokens":78000,"cache_creation_input_tokens":2000}}}`, 140)
 	assertParts(t, out, "85.0K(43%)", "Opus 200.0K")
 	assertNotParts(t, out, "995.0K")
+
+	// Missing/null used_percentage with complete current_usage keeps active context.
+	out = renderBar(t, `{"workspace":{"current_dir":"C:/fixture/project"},"model":{"display_name":"Opus"},"version":"2.2.0","context_window":{"total_input_tokens":950000,"total_output_tokens":45000,"context_window_size":200000,"used_percentage":null,"current_usage":{"input_tokens":5000,"cache_read_input_tokens":78000,"cache_creation_input_tokens":2000}}}`, 140)
+	assertParts(t, out, "85.0K(43%)", "Opus 200.0K")
+	assertNotParts(t, out, "995.0K")
+
+	// CodeBuddy cached turn with null used_percentage keeps active cache tokens.
+	out = renderBar(t, `{"hook_event_name":"Status","session_id":"cb-cache","workspace":{"current_dir":"C:/fixture/project"},"model":{"display_name":"Deepseek-V4-Flash"},"version":"2.191.0","context_window":{"total_input_tokens":6092151,"total_output_tokens":63389,"context_window_size":1000000,"used_percentage":null,"current_usage":{"input_tokens":1650,"output_tokens":1766,"cache_read_input_tokens":130816}}}`, 157)
+	assertParts(t, out, "132.4K(13%)")
+	assertNotParts(t, out, "3.4K(0%)")
 }

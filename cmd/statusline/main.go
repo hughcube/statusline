@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -258,6 +259,10 @@ func formatBarOutput(res app.BarResult, format string) (string, error) {
 	case "", "text":
 		return res.Output, nil
 	case "json":
+		costUSD := res.Fields.CostUSD
+		if math.IsNaN(costUSD) || math.IsInf(costUSD, 0) {
+			costUSD = 0
+		}
 		doc := barJSON{
 			Agent:    res.Agent,
 			Width:    res.ProbeW,
@@ -269,7 +274,7 @@ func formatBarOutput(res app.BarResult, format string) (string, error) {
 			Line2: res.Layout.Line2,
 			Meta: barMetaJSON{
 				UsedPct:      res.Layout.UsedPct,
-				CostUSD:      res.Fields.CostUSD,
+				CostUSD:      costUSD,
 				MCPEnabled:   res.Fields.MCPEnabled,
 				GitBranch:    res.Git.Branch,
 				GitDirty:     res.Git.Dirty,

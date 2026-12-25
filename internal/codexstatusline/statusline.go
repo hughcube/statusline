@@ -221,9 +221,9 @@ type stateUsage struct {
 }
 
 type stateContext struct {
-	ContextWindowSize *int64 `json:"context_window_size"`
-	UsedTokens        *int64 `json:"used_tokens"`
-	UsedPercentage    *int64 `json:"used_percentage"`
+	ContextWindowSize *int64   `json:"context_window_size"`
+	UsedTokens        *int64   `json:"used_tokens"`
+	UsedPercentage    *float64 `json:"used_percentage"`
 }
 
 type stateCounts struct {
@@ -389,8 +389,8 @@ func clampPercent(pct int) int {
 }
 
 func contextSegment(ctx stateContext) string {
-	if ctx.UsedPercentage != nil {
-		pct := clampPercent(int(*ctx.UsedPercentage))
+	if ctx.UsedPercentage != nil && !math.IsNaN(*ctx.UsedPercentage) && !math.IsInf(*ctx.UsedPercentage, 0) {
+		pct := clampPercent(int(math.Round(*ctx.UsedPercentage)))
 		if ctx.UsedTokens != nil && *ctx.UsedTokens >= 0 {
 			return fmt.Sprintf("%s(%d%%)", render.FmtTokens(*ctx.UsedTokens), pct)
 		}

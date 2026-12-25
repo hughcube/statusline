@@ -136,6 +136,28 @@ func TestFormatBarOutputJSONAndText(t *testing.T) {
 	if _, err := formatBarOutput(res, "yaml"); err == nil {
 		t.Fatalf("expected invalid format error")
 	}
+
+	// Non-finite string fields ("NaN", "Infinity") must never fail json.Marshal
+	// or overflow used_pct.
+	badRaw := []byte(`{
+		"product": "antigravity",
+		"workspace": {"current_dir": "C:/fixture/project"},
+		"model": {"display_name": "Gemini Neon (High)"},
+		"context_window": {"context_window_size": 1000000, "total_input_tokens": 1000, "used_percentage": "Infinity"},
+		"cost": {"total_cost_usd": "NaN"}
+	}`)
+	badRes := app.BarWithOptions(badRaw, "auto", app.BarOptions{WidthOverride: 130})
+	badJSON, err := formatBarOutput(badRes, "json")
+	if err != nil {
+		t.Fatalf("json format failed on non-finite payload: %v", err)
+	}
+	var badDoc barJSON
+	if err := json.Unmarshal([]byte(badJSON), &badDoc); err != nil {
+		t.Fatalf("invalid json output on non-finite payload: %v\n%s", err, badJSON)
+	}
+	if badDoc.Meta.CostUSD != 0 || badDoc.Meta.UsedPct < 0 {
+		t.Fatalf("unexpected meta on non-finite payload: %+v", badDoc.Meta)
+	}
 }
 
 func TestRunInitCommandDryRunAndTargetOrder(t *testing.T) {

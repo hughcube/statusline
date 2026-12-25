@@ -60,7 +60,7 @@ func (OpenCode) Parse(p *Payload) *Fields {
 		f.CacheCreate = p.Int("context_window", "cache_creation_input_tokens")
 	}
 	f.CtxSize = p.Int("context_window", "context_window_size")
-	if v, ok := p.Float("context_window", "used_percentage"); ok {
+	if v, ok := p.Float("context_window", "used_percentage"); ok && v >= 0 {
 		f.UsedPct = &v
 	}
 
