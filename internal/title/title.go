@@ -39,10 +39,10 @@ func CacheDir() string {
 		root = filepath.Join(pathx.Native(home), ".cache")
 	} else {
 		root = pathx.Native(root)
-	}
-	if !filepath.IsAbs(root) {
-		if abs, err := filepath.Abs(root); err == nil {
-			root = abs
+		if !filepath.IsAbs(root) {
+			if abs, err := filepath.Abs(root); err == nil {
+				root = abs
+			}
 		}
 	}
 	return filepath.Join(root, "statusline", "title")
